@@ -7,10 +7,13 @@ Boyer-Lindquist Kerr metric on the supported exterior non-extremal domain.
 It does NOT validate photon trajectories, apparent shadow outlines, radiative
 transfer, accretion-disk physics, or rendered images.
 
-Numerical tolerances & justification (IEEE-754 binary64, eps = 2^-53 ~ 1.11e-16):
+Numerical tolerances & justification (IEEE-754 binary64):
+- Floating-point spacing definitions: ``np.finfo(np.float64).eps = 2^-52 ~ 2.22e-16``
+  (spacing between 1.0 and the next larger float64), whereas the round-to-nearest
+  unit roundoff is ``u = 2^-53 ~ 1.11e-16`` (equal to ``np.finfo(np.float64).epsneg``).
 - ``RTOL_EXACT = 1e-14``, ``ATOL_EXACT = 1e-14``: For closed-form scalar and exact
   rational matrix fixtures at well-conditioned points (r in [3, 10], theta bounded
-  away from {0, pi}), allowing ~10-90 machine epsilons for standard-library
+  away from {0, pi}), allowing ~45 ``eps`` (~90 unit roundoffs ``u``) for standard-library
   transcendental evaluations (sin, cos, sqrt) and small rational combinations.
 - ``ATOL_INV_GRID = 1e-13``, ``RTOL_INV_LU = 1e-13``: For 4x4 matrix-inverse
   consistency ``||g @ g_inv - I||_max`` and cross-checks against ``scipy.linalg.inv``

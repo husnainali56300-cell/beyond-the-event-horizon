@@ -23,6 +23,31 @@ This document records the primary scientific literature and metrological standar
     $$\rho = \sqrt{r^2 + a^2 \cos^2\theta}, \quad \Delta = r^2 - 2r + a^2, \quad \Sigma_{\text{J15}} = \sqrt{(r^2 + a^2)^2 - a^2 \Delta \sin^2\theta},$$
     $$\alpha = \frac{\rho\sqrt{\Delta}}{\Sigma_{\text{J15}}}, \quad \omega = \frac{2 a r}{\Sigma_{\text{J15}}^2}, \quad \varpi = \frac{\Sigma_{\text{J15}} \sin\theta}{\rho}.$$
   - **Appendix A.1, Eq. (A.15) (p. 33):** Super-Hamiltonian null geodesic equations encoding the contravariant inverse metric coefficients $g^{rr} = \Delta / \rho^2$ and $g^{\theta\theta} = 1 / \rho^2$.
+  - **Appendix A.1, Eqs. (A.3)–(A.6), (A.11)–(A.14) (pp. 31–32):** FIDO orthonormal spatial basis $\{\mathbf{e}_{\hat{r}}, \mathbf{e}_{\hat{\theta}}, \mathbf{e}_{\hat{\phi}}\}$ [Eq. (A.3)], separated radial polynomial $R(r) = P^2 - \Delta[(b - a)^2 + q]$ and polar function $\Theta(\theta)$ [Eq. (A.4)], spherical photon orbit parameters $(b_o(r_o), q_o(r_o))$ on $[r_1, r_2]$ [Eqs. (A.5)–(A.6)], canonical photon momenta [Eqs. (A.11)–(A.12)], and radial turning-point capture/escape classification [Eqs. (A.13)–(A.14)].
+
+### Source C — Perlick and Tsupko (2022)
+
+- **Authors:** Volker Perlick and Oleg Yu. Tsupko
+- **Title:** *Calculating black hole shadows: Review of analytical studies*
+- **Journal:** *Physics Reports* **947** (2022) 1–39
+- **DOI:** `10.1016/j.physrep.2021.10.004`
+- **arXiv Identifier & Verified Version:** `arXiv:2105.07101v2` [gr-qc] (submitted 15 May 2021; v2 revised 25 Jan 2022; LaTeX source `review.tex`)
+- **Verified Sections & Equation Locations:**
+  - **Section 2, Eqs. (2), (6)–(8) (lines 194–274 of `review.tex`):** Synge (1966) escape/shadow angular radius for a static observer at radius $r_{\mathrm{O}} > 2m$ in Schwarzschild spacetime,
+    $$\sin\alpha_{\mathrm{sh}}(r_{\mathrm{O}}) = \frac{3\sqrt{3}\,m\sqrt{1 - 2m / r_{\mathrm{O}}}}{r_{\mathrm{O}}},$$
+    choosing $\alpha_{\mathrm{sh}} \in (0, \pi/2)$ for $r_{\mathrm{O}} > 3m$ and $\alpha_{\mathrm{sh}} = \pi - \arcsin(\dots) > \pi/2$ for $2m < r_{\mathrm{O}} < 3m$ [Eq. (7)], with photon-sphere radius $r_{\mathrm{ph}} = 3m$ and critical impact parameter $b_{\mathrm{cr}} = 3\sqrt{3}\,m$ [Eq. (8)]. Also documents why the shadow angular radius is $\approx (3\sqrt{3}/2) \approx 2.6\times$ larger than a naive Euclidean horizon estimate $2m/r_{\mathrm{O}}$, and notes the mirror reversal between a shadow (past-directed rays from observer) and a capture cross-section (future-directed rays from infinity) in rotating spacetimes.
+  - **Section 3, Eqs. (17)–(26) & Example 1 Eqs. (30)–(32) (lines 397–513):** General derivation of $\sin^2\alpha_{\mathrm{sh}} = h(r_{\mathrm{ph}})^2 / h(r_{\mathrm{O}})^2$ via radial turning points.
+  - **Section 4.1, Eqs. (45)–(50) (lines 635–690):** Exact finite-distance Kerr shadow parametrization via unstable spherical photon orbits $r_p \in [r_{p,\min}, r_{p,\max}]$, explicitly noting that Eqs. (45)–(50) are defined relative to Carter's standard tetrad rather than a zero-angular-momentum observer (ZAMO/FIDO), so finite-distance observer choice affects sky angles via aberration.
+  - **Section 4.2, Eqs. (55)–(58) & Table 1 (lines 813–891):** Comparison of Carter-constant notations across the literature ($K$ vs. Bardeen's $Q = K - (L - aE)^2$, $\lambda = L/E$, $\eta = Q/E^2$).
+  - *(Verified source typo note: Eq. (44) in `review.tex` lines 598–600 omits the factor $r$ in $2mr$ and omits $(r^2 + a^2\cos^2\vartheta)$ before $d\vartheta^2$ when restating the Kerr metric; our implementation uses the verified metric in `kerr.py`.)*
+
+### Source D — SciPy Reference Integration Documentation
+
+- **Library & Verified Version:** SciPy `1.18.1` (`scipy.integrate.solve_ivp` and `scipy.integrate.DOP853`, Hairer, Nørsett, & Wanner *Solving Ordinary Differential Equations I*, explicit 8th-order Runge–Kutta Dormand–Prince method with 7th-order dense output).
+- **Verified Numerical Details (`scipy.integrate._ivp`):**
+  - Local error control enforces `err < atol + rtol * max(|y|, |y_new|)` component-wise.
+  - Event detection (`find_active_events`) evaluates sign changes from the step start `g(t_old)` to step end `g(t_new)` (`direction > 0` triggers on `g <= 0 -> g_new >= 0`; `direction < 0` triggers on `g >= 0 -> g_new <= 0`), independent of whether `t` is increasing or decreasing.
+  - Intermediate Runge–Kutta stages are not constrained by terminal events; returning `NaN` when a trial stage overshoots an open coordinate boundary causes `DOP853._step_impl` to reject the step and shrink `h_abs` by `MIN_FACTOR = 0.2` without clamping singular denominators.
 
 ### Source B — Matt Visser (2007 / 2008)
 

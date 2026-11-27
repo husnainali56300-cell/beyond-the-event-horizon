@@ -1,9 +1,9 @@
 # beyond-the-event-horizon
 A scientifically grounded, cinematic black-hole simulation using general relativity, Kerr spacetime, gravitational ray tracing and astrophysical rendering.
 
-## Current Stage: Tested Kerr Geometry Foundation
+## Current Stage: Validated Light-Ray Tracing & Diagnostic Shadow
 
-This repository contains the project setup, strict configuration validation, and a scientifically documented reference implementation of the exterior non-extremal Kerr metric ($|\chi| < 1$) in Boyer–Lindquist coordinates, together with unit-scale helpers and numerical verification tests. **No ray tracer, accretion-disk model, GPU pipeline, or video renderer has been implemented yet.**
+This repository contains the project setup, strict configuration validation, exterior non-extremal Kerr metric ($|\chi| < 1$) in Boyer–Lindquist coordinates, local ZAMO/FIDO observer frame, pinhole diagnostic camera, double-precision `DOP853` Hamiltonian null-geodesic solver, analytical Schwarzschild/Kerr shadow verification tests, and a low-resolution CPU diagnostic shadow generator. **No accretion-disk model, GPU backend, camera animation, or video renderer has been implemented yet.**
 
 ### Proposed Simulation Parameters (Not Observational Measurements)
 
@@ -19,10 +19,10 @@ Stored in `config/simulation_proposed.json` as proposed modeling values for upco
 
 ## Directory Layout
 
-- `src/beyond_the_event_horizon/` — Installable Python package (`config.py` and `kerr.py`)
+- `src/beyond_the_event_horizon/` — Installable Python package (`config.py`, `kerr.py`, `observer.py`, and `geodesics.py`)
 - `config/` — Proposed simulation and output target configuration (UTF-8 JSON)
-- `scripts/` — Privacy-safe environment check and Kerr geometry diagnostic script
-- `tests/` — Setup, configuration-validation, and Kerr geometry test suites
+- `scripts/` — Environment check, Kerr metric diagnostic, and pilot benchmark / diagnostic shadow generator (`render_diagnostic_shadow.py`)
+- `tests/` — Setup, configuration, Kerr geometry, ZAMO/camera, and geodesic/shadow verification suites
 - `docs/` — Scope, verified references (`references.md`), mathematical conventions (`mathematical_model.md`), and model limitations (`assumptions.md`)
 - `output/` — Local output folder (generated contents ignored by Git)
 - `AGENTS.md` — Project safety rules, zero-paid-service policy, and scientific verification standards
@@ -37,6 +37,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -e .
 .\.venv\Scripts\python.exe -m pytest -v
 .\.venv\Scripts\python.exe scripts\kerr_diagnostic_report.py
+.\.venv\Scripts\python.exe scripts\render_diagnostic_shadow.py --pilot-only
+.\.venv\Scripts\python.exe scripts\render_diagnostic_shadow.py
 .\.venv\Scripts\python.exe scripts\check_environment.py
 ```
 

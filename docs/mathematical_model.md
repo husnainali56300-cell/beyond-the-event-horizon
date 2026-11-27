@@ -10,7 +10,9 @@ This document fixes the coordinate chart, units, sign conventions, notation mapp
 - **Index ordering:** $(0, 1, 2, 3) \leftrightarrow (t, r, \theta, \phi)$ for all $4 \times 4$ tensors.
 - **Metric signature:** $(-, +, +, +)$, matching Misner–Thorne–Wheeler (MTW), James et al. (`arXiv:1502.03808v2`), and Visser (`arXiv:0706.0622v3`). At spatial infinity ($r \to \infty$), a static observer's worldline tangent $(\partial_t)^\mu = (1, 0, 0, 0)$ satisfies $g_{\mu\nu} (\partial_t)^\mu (\partial_t)^\nu = g_{tt} \to -1 < 0$.
 - **Angular units:** All numerical functions in `kerr.py` accept and compute angles ($\theta, \phi$) strictly in **radians**. Configuration files store human-readable degrees (`inclination_deg_from_spin_axis`), which callers convert explicitly via `math.radians(...)`.
-- **Floating-point precision:** Reference calculations return `numpy.ndarray` objects of shape `(4, 4)` and dtype `numpy.float64` (IEEE-754 binary64).
+- **Floating-point precision:** Reference calculations return `numpy.ndarray` objects of dtype `numpy.float64` (IEEE-754 binary64). Throughout code and tests we distinguish:
+  - `np.finfo(np.float64).eps` $= 2^{-52} \approx 2.220446049250313 \times 10^{-16}$ (spacing between `1.0` and the next larger `float64`).
+  - Round-to-nearest unit roundoff $u = \tfrac{1}{2}\varepsilon = 2^{-53} \approx 1.1102230246251565 \times 10^{-16}$, which equals `np.finfo(np.float64).epsneg` (spacing between `1.0` and the next smaller `float64`).
 
 ---
 
@@ -121,3 +123,65 @@ with all remaining off-diagonal components equal to zero.
 3. **Polar axis domain ($\theta \in (0, \pi)$ vs. $\theta \in [0, \pi]$):**
    - On the rotation axis ($\theta = 0$ and $\theta = \pi$), $\sin\theta = 0$, causing $g_{\phi\phi} = g_{t\phi} = 0$ and $\det(g_{\mu\nu}) = 0$. This standard spherical-polar coordinate degeneracy makes the $4 \times 4$ coordinate metric non-invertible ($g^{\phi\phi}$ contains $\sin^2\theta$ in its denominator).
    - Accordingly, `kerr_metric_covariant` and `kerr_metric_inverse` require $\theta \in (0, \pi)$ (with $\sin\theta > 0$ in `float64` and **no** denominator clamping), whereas `outer_stationary_limit_radius(theta, chi)` remains regular and supported on the closed interval $\theta \in [0, \pi]$, and `outer_horizon_radius(chi)` is angle-independent.
+
+---
+
+## 6. Local ZAMO / FIDO Orthonormal Frame
+
+At any exterior off-axis event $(t, r, \theta, \phi)$ ($r > r_+(\chi)$, $\theta \in (0, \pi)$, $|\chi| < 1$), we define the **zero-angular-momentum observer** (ZAMO, also called the fiducial observer or FIDO in James et al. `arXiv:1502.03808v2`, Sec. 2.1 & App. A.1) directly from $g_{\mu\nu}$ and $g^{\mu\nu}$:
+
+- **Frame-dragging angular velocity & lapse:**
+  $$\omega = \frac{d\phi}{dt} = -\frac{g_{t\phi}}{g_{\phi\phi}} = \frac{2 r \chi}{A}, \qquad \alpha = \frac{1}{\sqrt{-g^{tt}}} = \sqrt{\frac{\Sigma \Delta}{A}} > 0.$$
+- **ZAMO four-velocity ($e_{(\hat{t})}^{\ \ \ \ \mu} = u^\mu$):**
+  $$u^\mu = \frac{1}{\alpha}(1,\, 0,\, 0,\, \omega), \qquad u_\mu = g_{\mu\nu} u^\nu = (-\alpha,\, 0,\, 0,\, 0).$$
+  Thus $g_{\mu\nu} u^\mu u^\nu = -1$, $u^t > 0$, and the observer's covariant axial angular momentum vanishes identically: $u_\phi = 0$.
+- **Spatial orthonormal triad:**
+  $$e_{(\hat{r})}^{\ \ \ \ \mu} = \left(0,\, \frac{1}{\sqrt{g_{rr}}},\, 0,\, 0\right), \quad e_{(\hat{\theta})}^{\ \ \ \ \mu} = \left(0,\, 0,\, \frac{1}{\sqrt{g_{\theta\theta}}},\, 0\right), \quad e_{(\hat{\phi})}^{\ \ \ \ \mu} = \left(0,\, 0,\, 0,\, \frac{1}{\sqrt{g_{\phi\phi}}}\right).$$
+  Together $\{e_{(\hat{t})}, e_{(\hat{r})}, e_{(\hat{\theta})}, e_{(\hat{\phi})}\}$ satisfy $g_{\mu\nu} e_{(\hat{a})}^{\ \ \ \ \mu} e_{(\hat{b})}^{\ \ \ \ \nu} = \eta_{(\hat{a})(\hat{b})} = \mathrm{diag}(-1, +1, +1, +1)$.
+- **Observer distinctions:**
+  - Unlike a **static observer** ($u_{\mathrm{stat}}^\mu \propto (1, 0, 0, 0)$, fixed at constant $\phi$, which exists only outside the stationary-limit surface $r > r_E^+(\theta)$), the ZAMO co-rotates with spacetime frame dragging at $d\phi/dt = \omega$ and remains timelike throughout the entire exterior domain $r > r_+(\chi)$, including inside the exterior ergoregion.
+  - Unlike a **free-falling (geodesic) camera** ($u^\nu \nabla_\nu u^\mu = 0$), a ZAMO has nonzero four-acceleration to remain at fixed $(r, \theta)$ and differs in velocity from an orbiting camera, so relativistic aberration differs between ZAMO, static, Carter-tetrad, and geodesic observers.
+
+---
+
+## 7. Diagnostic Pinhole Camera & Backward Photon Initialization
+
+### Diagnostic Camera Defaults (Proposed Diagnostic Settings Only)
+
+- Observation event: $t_{\mathrm{O}} = 0$, $r_{\mathrm{O}} = 100\,r_g$, $\theta_{\mathrm{O}} = 60^\circ = \pi/3\;\mathrm{rad}$, $\phi_{\mathrm{O}} = 0$.
+- Local camera axes inside the ZAMO spatial frame:
+  - **Optical axis (forward into scene):** $\mathbf{e}_{\mathrm{forward}} = -\mathbf{e}_{(\hat{r})}$ (radially inward toward the black hole).
+  - **Screen-up:** $\mathbf{e}_{\mathrm{up}} = -\mathbf{e}_{(\hat{\theta})}$ (northward on the observer's sky, toward the $+\hat{z}$ spin axis $\theta = 0$).
+  - **Screen-right:** $\mathbf{e}_{\mathrm{right}} = \mathbf{e}_{\mathrm{forward}} \times \mathbf{e}_{\mathrm{up}} = +\mathbf{e}_{(\hat{\phi})}$ (increasing $\phi$). Thus $\{\mathbf{e}_{\mathrm{right}}, \mathbf{e}_{\mathrm{up}}, -\mathbf{e}_{\mathrm{forward}}\}$ is right-handed; for $\chi > 0$, the side of the black hole rotating **toward** the camera lies on **screen-left** ($x_{\mathrm{cam}} < 0$).
+- **Raster & FOV mapping:** Top-left pixel `(row=0, col=0)`, pixel centers `(col + 0.5, row + 0.5)`, vertical field of view $\mathrm{VFOV} = 10^\circ$, square pixels with aspect ratio $W/H$ (16:9 for $32 \times 18$ or $64 \times 36$):
+  $$t_y = \tan\left(\frac{\mathrm{VFOV}}{2}\right), \quad t_x = \frac{W}{H} t_y, \quad x_{\mathrm{cam}}(j) = \left(\frac{2(j + 0.5)}{W} - 1\right) t_x, \quad y_{\mathrm{cam}}(i) = \left(1 - \frac{2(i + 0.5)}{H}\right) t_y,$$
+  $$\mathbf{n}(i, j) = \frac{\mathbf{e}_{\mathrm{forward}} + x_{\mathrm{cam}}(j)\,\mathbf{e}_{\mathrm{right}} + y_{\mathrm{cam}}(i)\,\mathbf{e}_{\mathrm{up}}}{\sqrt{1 + x_{\mathrm{cam}}(j)^2 + y_{\mathrm{cam}}(i)^2}}.$$
+
+### Backward-Tracing Photon Convention
+
+1. $\mathbf{n} = (n^{(\hat{r})}, n^{(\hat{\theta})}, n^{(\hat{\phi})})$ is the unit spatial direction pointing **from the camera into the scene**.
+2. The physical photon arriving at the camera travels in spatial direction $-\mathbf{n}$ and is **future-directed** with positive ZAMO-measured energy $E_{\mathrm{loc}} = -p_\mu u^\mu = p^{(\hat{t})} = 1$:
+   $$p^{(\hat{a})} = (1,\; -n^{(\hat{r})},\; -n^{(\hat{\theta})},\; -n^{(\hat{\phi})}).$$
+3. Transform to contravariant coordinate components $p^\mu = e_{(\hat{a})}^{\ \ \ \ \mu} p^{(\hat{a})}$ and lower the index with $g_{\mu\nu}$ to obtain canonical covariant momenta $p_\mu = g_{\mu\nu} p^\nu = (p_t, p_r, p_\theta, p_\phi)$.
+4. Because $E_{\mathrm{loc}} = 1$, the Killing conserved energy at infinity is
+   $$E = -p_t = \alpha - \omega \sqrt{g_{\phi\phi}}\, n^{(\hat{\phi})},$$
+   which does **not** equal $1$ in general (unlike papers such as James et al. Eq. A.11 that normalize $-p_t = 1$ and let $E_F \ne 1$).
+5. Integrate Hamilton's equations toward **decreasing affine parameter** ($\lambda$ from $0$ toward $-\lambda_{\max} < 0$), tracing the physical future-directed ray backward in coordinate time ($dt = p^t d\lambda < 0$) toward its source or capture.
+
+---
+
+## 8. Hamiltonian Null-Geodesic Equations & Conserved Quantities
+
+With 8-component state vector $y = (t, r, \theta, \phi, p_t, p_r, p_\theta, p_\phi)$:
+
+$$H(x, p) = \frac{1}{2} g^{\mu\nu}(r, \theta)\, p_\mu p_\nu = 0,$$
+
+$$\frac{dx^\mu}{d\lambda} = g^{\mu\nu} p_\nu, \qquad \frac{dp_\mu}{d\lambda} = -\frac{1}{2}\left(\frac{\partial g^{\alpha\beta}}{\partial x^\mu}\right) p_\alpha p_\beta.$$
+
+Because $g^{\alpha\beta}$ is independent of $t$ and $\phi$, $dp_t/d\lambda = 0$ and $dp_\phi/d\lambda = 0$ hold identically by construction, so constancy of $E = -p_t$ and $L_z = p_\phi$ does not by itself validate numerical integration of $(r, \theta, p_r, p_\theta)$. Independent invariant checks along trajectories therefore monitor:
+
+1. **Null Hamiltonian residual:** $|H(x(\lambda), p(\lambda))|$ (absolute, since exact $H = 0$).
+2. **Unnormalized Carter constant:**
+   $$Q = p_\theta^2 + \cos^2\theta \left(\frac{L_z^2}{\sin^2\theta} - \chi^2 E^2\right),$$
+   with scaled drift $\frac{|Q(\lambda) - Q(0)|}{\max(1,\, |Q(0)|,\, E^2)}$ to avoid division by zero when $Q(0) = 0$ (e.g., equatorial rays with $p_\theta = 0$). Energy-normalized impact parameters used in separated radial-potential checks ($R(r) = r^4 + (\chi^2 - b^2 - q)r^2 + 2[(b - \chi)^2 + q]r - \chi^2 q$) are $b = L_z / E$ and $q = Q / E^2$.
+
