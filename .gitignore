@@ -221,3 +221,25 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project output directory (keep folder, ignore generated frames/videos/reports)
+output/*
+!output/.gitkeep
+
+# Generated media artifacts
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.exr
+*.hdr
+
+# Secrets and local machine-specific reports
+*.pem
+*.key
+.env.*
+*machine_report*
+*local_report*
+reports/local/
+

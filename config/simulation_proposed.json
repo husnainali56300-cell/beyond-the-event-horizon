@@ -1,0 +1,25 @@
+{
+  "parameter_status": "proposed_simulation_parameters",
+  "scientific_note": "Proposed modeling choices for simulation development and benchmarking only. These values are NOT observational measurements of a specific astrophysical black hole.",
+  "black_hole": {
+    "model": "Kerr",
+    "mass_solar_masses": 100000000,
+    "dimensionless_spin": 0.9
+  },
+  "observer": {
+    "inclination_deg_from_spin_axis": 60.0
+  },
+  "render": {
+    "preview_resolution": {
+      "width": 320,
+      "height": 180
+    },
+    "target_resolution": {
+      "width": 3840,
+      "height": 2160,
+      "requires_benchmarking": true
+    },
+    "fps": 24,
+    "duration_seconds": 30
+  }
+}
