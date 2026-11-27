@@ -363,7 +363,11 @@ def main() -> int:
     tmap_reloaded = load_disk_transfer_map(cache_npz, allow_incomplete=not tmap.completed)
     t_cache_eval0 = time.perf_counter()
     eval_cached = evaluate_disk_emission_on_transfer_map(
-        tmap_reloaded, disk_model, allow_incomplete=not tmap.completed
+        tmap_reloaded,
+        disk_model,
+        allow_incomplete=not tmap.completed,
+        camera=camera,
+        solver_cfg=solver_cfg,
     )
     cache_eval_ms = (time.perf_counter() - t_cache_eval0) * 1000.0
     max_cache_diff = float(

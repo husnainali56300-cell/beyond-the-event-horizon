@@ -83,6 +83,7 @@ from beyond_the_event_horizon.transfer import (
     EquatorialCrossing,
     compute_disk_transfer_map,
     evaluate_disk_emission_on_transfer_map,
+    geometry_code_fingerprint,
     load_disk_transfer_map,
     make_first_light_camera,
     nearest_neighbor_upscale,
@@ -93,11 +94,23 @@ from beyond_the_event_horizon.transfer import (
     validate_transfer_map_compatibility,
     write_rgb_png,
 )
+from beyond_the_event_horizon.batch import (
+    BATCHED_ENGINE_NAME,
+    compute_disk_transfer_map_batched,
+    trace_photons_batched,
+)
+from beyond_the_event_horizon.sampling import (
+    VALID_STATUS_CODES,
+    adaptive_refinement_mask,
+    box_downsample,
+    supersampled_camera,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
     "__version__",
+    "BATCHED_ENGINE_NAME",
     "BOLTZMANN_CONSTANT_J_K",
     "CODE_TO_DISK_STATUS",
     "CircularOrbitState",
@@ -128,14 +141,19 @@ __all__ = [
     "SimulationConfig",
     "THOMSON_CROSS_SECTION_M2",
     "TRANSFER_MAP_SCHEMA_VERSION",
+    "VALID_STATUS_CODES",
     "ThinDiskModel",
     "ZAMOFrame",
     "accretion_rate_kg_per_s",
     "build_zamo_frame",
     "calculate_total_frames",
+    "adaptive_refinement_mask",
+    "box_downsample",
     "compute_disk_transfer_map",
+    "compute_disk_transfer_map_batched",
     "default_config_path",
     "evaluate_disk_emission_on_transfer_map",
+    "geometry_code_fingerprint",
     "gravitational_radius_from_kg",
     "gravitational_radius_meters",
     "gravitational_time_from_kg",
@@ -171,6 +189,8 @@ __all__ = [
     "schwarzschild_shadow_angular_radius",
     "spin_length_meters",
     "trace_null_geodesic",
+    "supersampled_camera",
+    "trace_photons_batched",
     "trace_ray_with_thin_disk",
     "validate_exterior_coordinates",
     "validate_mass",

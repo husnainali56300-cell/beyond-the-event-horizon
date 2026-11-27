@@ -171,14 +171,19 @@ def _inverse_and_partials_scalar(
     r_val: float,
     theta_val: float,
     spin: float,
+    _trig: Any = math,
 ) -> tuple[
     tuple[float, float, float, float, float],
     tuple[float, float, float, float, float],
     tuple[float, float, float, float, float],
 ]:
-    """Compute ``(tt, tphi, rr, thth, phph)`` for ``g^{ab}``, ``d_r g^{ab}``, ``d_theta g^{ab}``."""
-    sin_t = math.sin(theta_val)
-    cos_t = math.cos(theta_val)
+    """Compute ``(tt, tphi, rr, thth, phph)`` for ``g^{ab}``, ``d_r g^{ab}``, ``d_theta g^{ab}``.
+
+    ``_trig=numpy`` evaluates the identical expressions element-wise on arrays
+    (used by the batched engine); the default ``math`` keeps the scalar reference path.
+    """
+    sin_t = _trig.sin(theta_val)
+    cos_t = _trig.cos(theta_val)
     sin2 = sin_t * sin_t
     cos2 = cos_t * cos_t
     sin_cos = sin_t * cos_t

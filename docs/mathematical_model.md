@@ -232,3 +232,10 @@ For a steady, axisymmetric, optically thick, geometrically thin equatorial disk 
 - **Liouville transformations ($I_\nu / \nu^3 = \mathrm{const.}$ in vacuum):**
   $$I_{\nu,\mathrm{obs}}(\nu_{\mathrm{obs}}) = g^3\, I_{\nu,\mathrm{emit}}(\nu_{\mathrm{obs}} / g), \qquad I_{\mathrm{bol,obs}} = g^4\, I_{\mathrm{bol,emit}} = g^4\,\frac{F(r_{\mathrm{hit}})}{\pi}.$$
 
+---
+
+## 12. Batched Integration, Crossing Localization, and Sub-Pixel Sampling
+
+- **Batched DOP853 (`batch.py`):** States of many rays form an `(n, 8)` array advanced together with the SciPy `DOP853` Butcher tableau (`scipy.integrate._ivp.dop853_coefficients`), the SciPy error norm $\|e\| = |h|\,\|e_5\|^2 / \sqrt{(\|e_5\|^2 + 0.01\|e_3\|^2)\, n}$ with scale $a_{\mathrm{tol}} + r_{\mathrm{tol}}\max(|y|, |y_{\mathrm{new}}|)$, and the same per-ray step controller (safety $0.9$, factors $[0.2, 10]$, exponent $-1/8$). Each ray keeps its own step size; the Hamiltonian right-hand side is the reference `_inverse_and_partials_scalar` evaluated element-wise.
+- **Crossing localization:** A sign change of $\theta - \pi/2$ between the ends of an accepted step $[\lambda, \lambda + h]$ is localized by bracketed Newton iteration on the step fraction $s \in (0, 1]$: each trial state is a fresh `DOP853` step of length $s h$ from the step start, Newton uses $d\theta/ds = h\, g^{\theta\theta} p_\theta$, and iterates leaving the bracket fall back to bisection. The disk-hit momentum keeps the exact conserved $p_t, p_\phi$ of the initial state.
+- **Sub-pixel sampling:** For a camera of $W \times H$ pixels, the camera of $kW \times kH$ pixels with the same field of view has tangent-plane pixel centers $x = x_0 + ((j + \tfrac12)/k - \tfrac12)\,\Delta x$, $y = y_0 - ((i + \tfrac12)/k - \tfrac12)\,\Delta y$ for $i, j \in \{0, \dots, k-1\}$, i.e. exactly the stratified sub-cell centers of each base pixel. The supersampled pixel value is $\bar I = k^{-2} \sum_{i,j} I_{\mathrm{bol,obs}}(x_{ij}, y_{ij})$ (box filter over the pixel footprint in the tangent plane).

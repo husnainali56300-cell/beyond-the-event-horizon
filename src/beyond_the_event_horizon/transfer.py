@@ -14,8 +14,10 @@ Separates rendering into three strictly decoupled stages:
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -54,8 +56,35 @@ from beyond_the_event_horizon.observer import (
     initialize_camera_photon,
 )
 
-TRANSFER_MAP_SCHEMA_VERSION: str = "beyond_the_event_horizon.disk_transfer_map.v1"
+TRANSFER_MAP_SCHEMA_VERSION: str = "beyond_the_event_horizon.disk_transfer_map.v2"
 FIRST_LIGHT_DEFAULT_VFOV_DEG: float = 24.0
+
+# Modules whose source determines traced geometry. Any edit to them changes the fingerprint
+# and invalidates saved caches (conservative: display-only edits in transfer.py also invalidate).
+_GEOMETRY_SOURCE_MODULES: tuple[str, ...] = ("batch", "geodesics", "kerr", "observer", "transfer")
+
+TRANSFER_MAP_CONVENTIONS: dict[str, Any] = {
+    "coordinates": "Boyer-Lindquist (t, r, theta, phi)",
+    "metric_signature": "(-, +, +, +)",
+    "tracing_direction": "backward_decreasing_affine_parameter",
+    "photon_local_energy_normalization": 1.0,
+    "camera_axes": {
+        "optical_axis": "-e_(r_hat)",
+        "screen_up": "-e_(theta_hat)",
+        "screen_right": "+e_(phi_hat)",
+    },
+    "sampling_pattern": "pinhole_pixel_centers_top_left_origin",
+}
+
+
+def geometry_code_fingerprint() -> str:
+    """Return SHA-256 over the geometry-determining package sources (line endings normalized)."""
+    pkg_dir = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for name in _GEOMETRY_SOURCE_MODULES:
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update((pkg_dir / f"{name}.py").read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()
 
 
 class DiskRayStatus(str, Enum):
@@ -626,22 +655,15 @@ def _build_transfer_metadata(
     completed: bool,
     elapsed_seconds: float,
     total_rhs_evaluations: int,
+    engine: str = "reference_scalar_scipy_dop853",
+    workers: int = 1,
 ) -> dict[str, Any]:
     return {
         "schema_version": TRANSFER_MAP_SCHEMA_VERSION,
+        "code_fingerprint_sha256": geometry_code_fingerprint(),
+        "engine": engine,
         "completed": bool(completed),
-        "conventions": {
-            "coordinates": "Boyer-Lindquist (t, r, theta, phi)",
-            "metric_signature": "(-, +, +, +)",
-            "tracing_direction": "backward_decreasing_affine_parameter",
-            "photon_local_energy_normalization": 1.0,
-            "camera_axes": {
-                "optical_axis": "-e_(r_hat)",
-                "screen_up": "-e_(theta_hat)",
-                "screen_right": "+e_(phi_hat)",
-            },
-            "sampling_pattern": "pinhole_pixel_centers_top_left_origin",
-        },
+        "conventions": json.loads(json.dumps(TRANSFER_MAP_CONVENTIONS)),
         "spacetime": {
             "model": "Kerr",
             "dimensionless_spin_chi": float(chi),
@@ -681,6 +703,7 @@ def _build_transfer_metadata(
         "execution": {
             "elapsed_seconds": float(elapsed_seconds),
             "total_rhs_evaluations": int(total_rhs_evaluations),
+            "workers": int(workers),
         },
         "reuse_limitations": (
             "Valid ONLY for the exact spin, observer state, camera view, and equatorial disk "
@@ -728,6 +751,76 @@ class DiskTransferMap:
         }
 
 
+_TRANSFER_ARRAY_FIELDS: tuple[str, ...] = (
+    "status_codes",
+    "hit_radius_rg",
+    "hit_phi_rad",
+    "emission_time_tg",
+    "hit_affine_parameter",
+    "observer_momentum_covariant",
+    "hit_momentum_covariant",
+    "surface_side_code",
+    "prior_equatorial_crossings",
+    "rhs_evaluations",
+    "sampled_max_abs_h_error",
+    "sampled_max_norm_h_error",
+    "sampled_max_scaled_q_error",
+)
+
+
+def _empty_transfer_arrays(h: int, w: int) -> dict[str, np.ndarray]:
+    """Allocate per-pixel transfer arrays initialized to the 'uncomputed' state."""
+    return {
+        "status_codes": np.full((h, w), DISK_STATUS_TO_CODE[DiskRayStatus.UNCOMPUTED], dtype=np.uint8),
+        "hit_radius_rg": np.full((h, w), np.nan, dtype=np.float64),
+        "hit_phi_rad": np.full((h, w), np.nan, dtype=np.float64),
+        "emission_time_tg": np.full((h, w), np.nan, dtype=np.float64),
+        "hit_affine_parameter": np.full((h, w), np.nan, dtype=np.float64),
+        "observer_momentum_covariant": np.full((h, w, 4), np.nan, dtype=np.float64),
+        "hit_momentum_covariant": np.full((h, w, 4), np.nan, dtype=np.float64),
+        "surface_side_code": np.zeros((h, w), dtype=np.int8),
+        "prior_equatorial_crossings": np.full((h, w), -1, dtype=np.int32),
+        "rhs_evaluations": np.zeros((h, w), dtype=np.int32),
+        "sampled_max_abs_h_error": np.full((h, w), np.nan, dtype=np.float64),
+        "sampled_max_norm_h_error": np.full((h, w), np.nan, dtype=np.float64),
+        "sampled_max_scaled_q_error": np.full((h, w), np.nan, dtype=np.float64),
+    }
+
+
+def _trace_reference_row(
+    args: tuple[PinholeCamera, float, float, float, GeodesicSolverConfig, int, float | None],
+) -> dict[str, np.ndarray] | None:
+    """Trace one image row with the scalar reference tracer (module-level so worker processes can run it).
+
+    Returns ``None`` if the shared wall-clock ``deadline`` (``time.time()``) passed before the row started.
+    """
+    camera, spin, r_in_rg, r_out_rg, cfg, row, deadline = args
+    if deadline is not None and time.time() >= deadline:
+        return None
+    frame = camera.build_frame(spin)
+    out = _empty_transfer_arrays(1, camera.width)
+    for col in range(camera.width):
+        if deadline is not None and time.time() >= deadline:
+            break
+        ph = initialize_camera_photon(frame, camera.pixel_viewing_direction(row, col))
+        res = trace_ray_with_thin_disk(ph, spin, r_in_rg, r_out_rg, cfg)
+        out["status_codes"][0, col] = DISK_STATUS_TO_CODE[res.status]
+        out["observer_momentum_covariant"][0, col, :] = ph.momentum_coord_covariant
+        out["prior_equatorial_crossings"][0, col] = res.prior_equatorial_crossings
+        out["rhs_evaluations"][0, col] = res.rhs_evaluations
+        out["sampled_max_abs_h_error"][0, col] = res.sampled_max_abs_hamiltonian_error
+        out["sampled_max_norm_h_error"][0, col] = res.sampled_max_normalized_hamiltonian_error
+        out["sampled_max_scaled_q_error"][0, col] = res.sampled_max_scaled_carter_error
+        if res.status == DiskRayStatus.DISK_HIT and res.hit is not None:
+            out["hit_radius_rg"][0, col] = res.hit.radius
+            out["hit_phi_rad"][0, col] = res.hit.phi_wrapped
+            out["emission_time_tg"][0, col] = res.hit.emission_time
+            out["hit_affine_parameter"][0, col] = res.hit.affine_parameter
+            out["hit_momentum_covariant"][0, col, :] = res.hit.momentum_covariant
+            out["surface_side_code"][0, col] = res.hit.surface_side_code
+    return out
+
+
 def compute_disk_transfer_map(
     camera: PinholeCamera,
     chi: float,
@@ -736,60 +829,38 @@ def compute_disk_transfer_map(
     solver_cfg: GeodesicSolverConfig | None = None,
     *,
     max_wall_seconds: float | None = None,
+    workers: int = 1,
 ) -> DiskTransferMap:
-    """Trace all pixels of ``camera`` and build a reusable ``DiskTransferMap``."""
+    """Trace all pixels of ``camera`` with the scalar reference tracer and build a ``DiskTransferMap``.
+
+    ``workers > 1`` distributes image rows over CPU processes. Every ray runs the identical
+    reference code path, so results are bit-for-bit equal to ``workers = 1`` (tested).
+    On Windows (spawned workers) the calling script must use an ``if __name__ == "__main__":`` guard.
+    """
     spin = validate_spin(chi)
     cfg = solver_cfg if solver_cfg is not None else GeodesicSolverConfig()
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError(f"workers must be a positive integer, got {workers!r}.")
     frame = camera.build_frame(spin)
     h, w = camera.height, camera.width
+    arrays = _empty_transfer_arrays(h, w)
 
-    status_codes = np.full((h, w), DISK_STATUS_TO_CODE[DiskRayStatus.UNCOMPUTED], dtype=np.uint8)
-    hit_radius = np.full((h, w), np.nan, dtype=np.float64)
-    hit_phi = np.full((h, w), np.nan, dtype=np.float64)
-    emit_time = np.full((h, w), np.nan, dtype=np.float64)
-    hit_lam = np.full((h, w), np.nan, dtype=np.float64)
-    obs_p_cov = np.full((h, w, 4), np.nan, dtype=np.float64)
-    hit_p_cov = np.full((h, w, 4), np.nan, dtype=np.float64)
-    side_code = np.zeros((h, w), dtype=np.int8)
-    prior_cross = np.full((h, w), -1, dtype=np.int32)
-    rhs_evals = np.zeros((h, w), dtype=np.int32)
-    max_abs_h = np.full((h, w), np.nan, dtype=np.float64)
-    max_norm_h = np.full((h, w), np.nan, dtype=np.float64)
-    max_scaled_q = np.full((h, w), np.nan, dtype=np.float64)
-
-    timed_out = False
-    total_rhs = 0
     t_start = time.perf_counter()
+    deadline = None if max_wall_seconds is None else time.time() + max_wall_seconds
+    tasks = [(camera, spin, r_in_rg, r_out_rg, cfg, row, deadline) for row in range(h)]
+    if workers == 1:
+        rows_out = [_trace_reference_row(task) for task in tasks]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            rows_out = list(pool.map(_trace_reference_row, tasks))
 
-    for row in range(h):
-        for col in range(w):
-            if max_wall_seconds is not None and (time.perf_counter() - t_start) >= max_wall_seconds:
-                timed_out = True
-                break
+    for row, row_arrays in enumerate(rows_out):
+        if row_arrays is None:
+            continue
+        for name in _TRANSFER_ARRAY_FIELDS:
+            arrays[name][row] = row_arrays[name][0]
 
-            n_vec = camera.pixel_viewing_direction(row, col)
-            ph = initialize_camera_photon(frame, n_vec)
-            res = trace_ray_with_thin_disk(ph, spin, r_in_rg, r_out_rg, cfg)
-
-            status_codes[row, col] = DISK_STATUS_TO_CODE[res.status]
-            obs_p_cov[row, col, :] = ph.momentum_coord_covariant
-            prior_cross[row, col] = res.prior_equatorial_crossings
-            rhs_evals[row, col] = res.rhs_evaluations
-            max_abs_h[row, col] = res.sampled_max_abs_hamiltonian_error
-            max_norm_h[row, col] = res.sampled_max_normalized_hamiltonian_error
-            max_scaled_q[row, col] = res.sampled_max_scaled_carter_error
-            total_rhs += res.rhs_evaluations
-
-            if res.status == DiskRayStatus.DISK_HIT and res.hit is not None:
-                hit_radius[row, col] = res.hit.radius
-                hit_phi[row, col] = res.hit.phi_wrapped
-                emit_time[row, col] = res.hit.emission_time
-                hit_lam[row, col] = res.hit.affine_parameter
-                hit_p_cov[row, col, :] = res.hit.momentum_covariant
-                side_code[row, col] = res.hit.surface_side_code
-        if timed_out:
-            break
-
+    uncomputed = DISK_STATUS_TO_CODE[DiskRayStatus.UNCOMPUTED]
     elapsed = time.perf_counter() - t_start
     meta = _build_transfer_metadata(
         camera=camera,
@@ -798,26 +869,12 @@ def compute_disk_transfer_map(
         r_in_rg=r_in_rg,
         r_out_rg=r_out_rg,
         solver_cfg=cfg,
-        completed=not timed_out,
+        completed=not bool(np.any(arrays["status_codes"] == uncomputed)),
         elapsed_seconds=elapsed,
-        total_rhs_evaluations=total_rhs,
+        total_rhs_evaluations=int(np.sum(arrays["rhs_evaluations"], dtype=np.int64)),
+        workers=workers,
     )
-    return DiskTransferMap(
-        metadata=meta,
-        status_codes=status_codes,
-        hit_radius_rg=hit_radius,
-        hit_phi_rad=hit_phi,
-        emission_time_tg=emit_time,
-        hit_affine_parameter=hit_lam,
-        observer_momentum_covariant=obs_p_cov,
-        hit_momentum_covariant=hit_p_cov,
-        surface_side_code=side_code,
-        prior_equatorial_crossings=prior_cross,
-        rhs_evaluations=rhs_evals,
-        sampled_max_abs_h_error=max_abs_h,
-        sampled_max_norm_h_error=max_norm_h,
-        sampled_max_scaled_q_error=max_scaled_q,
-    )
+    return DiskTransferMap(metadata=meta, **arrays)
 
 
 def save_disk_transfer_map(transfer_map: DiskTransferMap, npz_path: Path | str) -> tuple[Path, Path]:
@@ -861,6 +918,13 @@ def _validate_loaded_transfer_structure(tmap: DiskTransferMap, *, allow_incomple
     for section in ("conventions", "spacetime", "observer", "camera", "disk_geometry", "solver"):
         if not isinstance(meta.get(section), dict):
             raise ValueError(f"Transfer map metadata missing required section {section!r}.")
+    if meta.get("code_fingerprint_sha256") != geometry_code_fingerprint():
+        raise ValueError(
+            "Transfer map was produced by different geometry code (code_fingerprint_sha256 mismatch); "
+            "stale geometry must be retraced."
+        )
+    if meta["conventions"] != TRANSFER_MAP_CONVENTIONS:
+        raise ValueError("Transfer map conventions (camera orientation / sampling pattern) do not match.")
 
     cam = meta["camera"]
     w = cam.get("width")
@@ -1052,10 +1116,20 @@ def evaluate_disk_emission_on_transfer_map(
     *,
     allow_incomplete: bool = False,
     use_interpolation: bool = True,
+    camera: PinholeCamera | None = None,
+    solver_cfg: GeodesicSolverConfig | None = None,
 ) -> DiskEmissionEvaluation:
-    """Evaluate disk flux, ``T_eff``, ``g``, and ``I_bol,obs = g^4 I_bol,emit`` without retracing rays."""
+    """Evaluate disk flux, ``T_eff``, ``g``, and ``I_bol,obs = g^4 I_bol,emit`` without retracing rays.
+
+    Pass the intended ``camera`` and ``solver_cfg`` when reusing a saved map so that a map
+    traced for a different view or solver configuration is rejected instead of rendered.
+    """
     validate_transfer_map_compatibility(
-        transfer_map, disk_model, allow_incomplete=allow_incomplete
+        transfer_map,
+        disk_model,
+        camera=camera,
+        solver_cfg=solver_cfg,
+        allow_incomplete=allow_incomplete,
     )
     h, w = transfer_map.height, transfer_map.width
     u_obs = np.asarray(
