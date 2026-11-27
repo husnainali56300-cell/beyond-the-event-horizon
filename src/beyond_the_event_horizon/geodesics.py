@@ -138,7 +138,17 @@ class GeodesicSolverConfig:
 
 @dataclass(frozen=True)
 class RayResult:
-    """Complete outcome and numerical diagnostics for a single traced photon ray."""
+    """Complete outcome and numerical diagnostics for a single traced photon ray.
+
+    Notes on diagnostic definitions:
+    - ``min_radius`` and ``max_radius`` are sampled extrema across the solver's
+      accepted integration knots ``sol.y[1, :]``, NOT root-localized turning points.
+    - ``turning_point_radius`` is localized via root-finding on ``p_r(lambda) = 0``
+      (inward-to-outward radial bounce during backward integration) when such a
+      turning point occurs along the integrated path; otherwise ``None``.
+    - ``max_abs_hamiltonian_error``, ``max_normalized_hamiltonian_error``, and
+      ``max_scaled_carter_error`` are sampled maxima across accepted solver knots.
+    """
 
     outcome: RayOutcome
     reason: str
@@ -152,6 +162,7 @@ class RayResult:
     max_abs_hamiltonian_error: float
     max_normalized_hamiltonian_error: float
     max_scaled_carter_error: float
+    turning_point_radius: float | None = None
     affine_history: np.ndarray | None = None
     state_history: np.ndarray | None = None
 
@@ -336,6 +347,15 @@ def _hamiltonian_and_scale(
     p_cov: np.ndarray,
     spin: float,
 ) -> tuple[float, float]:
+    """Return ``(H, scale)`` where ``scale`` is the floored 1-norm of Hamiltonian terms.
+
+    Exact definition:
+        ``H = t_tt + t_tph + t_rr + t_thth + t_phph``
+        ``scale = max(1.0, |t_tt| + |t_tph| + |t_rr| + |t_thth| + |t_phph|)``
+    with ``t_tt = 0.5 g^{tt} p_t^2``, ``t_tph = g^{tphi} p_t p_phi``,
+    ``t_rr = 0.5 g^{rr} p_r^2``, ``t_thth = 0.5 g^{thth} p_theta^2``, and
+    ``t_phph = 0.5 g^{phph} p_phi^2``.
+    """
     p_t, p_r, p_th, p_ph = float(p_cov[0]), float(p_cov[1]), float(p_cov[2]), float(p_cov[3])
     g_vals, _, _ = _inverse_and_partials_scalar(r_val, theta_val, spin)
     g_tt, g_tphi, g_rr, g_thth, g_phph = g_vals
@@ -349,8 +369,23 @@ def _hamiltonian_and_scale(
     return h_val, scale
 
 
+def normalized_hamiltonian_error(
+    r: float,
+    theta: float,
+    p_cov: np.ndarray | list[float] | tuple[float, ...],
+    chi: float,
+) -> float:
+    """Return ``|H| / max(1.0, sum_k |H_term_k|)`` on the exterior off-axis domain."""
+    _, r_val, theta_val, _, spin = validate_exterior_coordinates(r, theta, chi)
+    p = np.asarray(p_cov, dtype=np.float64)
+    if p.shape != (4,) or not np.all(np.isfinite(p)):
+        raise ValueError("p_cov must be a finite 4-vector.")
+    h_val, scale = _hamiltonian_and_scale(r_val, theta_val, p, spin)
+    return abs(h_val) / scale
+
+
 def scaled_carter_drift(q_current: float, q_initial: float, energy: float) -> float:
-    """Return scale-safe Carter-constant drift avoiding division by zero when ``Q_0 = 0``."""
+    """Return ``|Q - Q_0| / max(1.0, |Q_0|, E^2)``, avoiding division by zero when ``Q_0 = 0``."""
     denom = max(1.0, abs(q_initial), energy * energy)
     return abs(q_current - q_initial) / denom
 
@@ -464,6 +499,15 @@ def trace_null_geodesic(
     _axis_event.terminal = True  # type: ignore[attr-defined]
     _axis_event.direction = -1.0  # type: ignore[attr-defined]
 
+    def _radial_turning_event(_lam: float, y: np.ndarray) -> float:
+        # Along backward integration (dlambda < 0), dr/d(-lambda) = -g^{rr} p_r.
+        # A radial periapsis bounce transitions from inward (p_r > 0) to outward (p_r < 0),
+        # so y[5] = p_r crosses zero from positive to negative (direction = -1.0).
+        return float(y[5])
+
+    _radial_turning_event.terminal = False  # type: ignore[attr-defined]
+    _radial_turning_event.direction = -1.0  # type: ignore[attr-defined]
+
     try:
         sol = solve_ivp(
             _safe_rhs,
@@ -473,7 +517,7 @@ def trace_null_geodesic(
             rtol=cfg.rtol,
             atol=atol_vec,
             max_step=cfg.max_step,
-            events=[_horizon_event, _background_event, _axis_event],
+            events=[_horizon_event, _background_event, _axis_event, _radial_turning_event],
         )
     except _RhsBudgetExceeded as exc:
         h0, s0 = _hamiltonian_and_scale(r0, theta0, y0[4:], spin)
@@ -572,6 +616,10 @@ def trace_null_geodesic(
             outcome = RayOutcome.INTEGRATION_FAILURE
             reason = f"DOP853 integration failed (status={sol.status}): {sol.message}"
 
+    turning_r: float | None = None
+    if sol.y_events is not None and len(sol.y_events) > 3 and len(sol.y_events[3]) > 0:
+        turning_r = float(np.min(sol.y_events[3][:, 1]))
+
     return RayResult(
         outcome=outcome,
         reason=reason,
@@ -585,6 +633,7 @@ def trace_null_geodesic(
         max_abs_hamiltonian_error=max_h_err,
         max_normalized_hamiltonian_error=max_h_norm_err,
         max_scaled_carter_error=max_q_err,
+        turning_point_radius=turning_r,
         affine_history=t_hist.copy() if save_history else None,
         state_history=y_hist.copy() if save_history else None,
     )

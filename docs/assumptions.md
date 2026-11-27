@@ -25,17 +25,27 @@ This document separates what the current Kerr geometry module models from physic
 
 ---
 
-## 3. Accretion-Flow & Emission Models Not Implemented Yet
+## 3. Idealized Thin-Disk Emission Model & Omitted Physics
 
-- No thin accretion disk (e.g., Novikov–Thorne), geometrically thick torus, corona, jet, or volumetric GRMHD plasma model exists yet.
-- No radiative transfer, optical depth / absorption, thermal or synchrotron emissivity, gravitational redshift, or relativistic Doppler beaming ($I_\nu / \nu^3 = \text{const.}$) is implemented yet.
+- **Implemented idealized thin-disk assumptions (`disk.py`, `transfer.py`):**
+  - Stationary, axisymmetric, equatorial ($\theta = \pi/2$), geometrically razor-thin, optically thick (opaque) Novikov–Thorne / Page–Thorne disk with circular geodesic orbital motion outside $r_{\mathrm{in}} \ge r_{\mathrm{ISCO}}(\chi, s)$, zero viscous torque at $r_{\mathrm{in}}$, locally isotropic blackbody surface emission ($\Upsilon = 1$), and initial spectral hardening factor $f_{\mathrm{col}} = 1.0$.
+  - **Proposed diagnostic parameters (not observational measurements):** $M = 10^8\,M_\odot$, $\chi = +0.9$, prograde $+\phi$ orbit ($s = +1$, $r_{\mathrm{in}} = r_{\mathrm{ISCO}} \approx 2.32088\,r_g$), bounded diagnostic outer radius $r_{\mathrm{out}} = 30\,r_g$, and $\dot{M} = 0.1\,M_\odot\,\mathrm{yr}^{-1}$.
+  - **Unit conversions & thin-disk scale consistency:** Converting $\dot{M}$ uses $M_\odot = (GM)_\odot^{\mathrm{N}} / G_{\mathrm{CODATA2022}} \approx 1.98841 \times 10^{30}\;\mathrm{kg}$ and the exact IAU Julian year $365.25 \times 86\,400 = 31\,557\,600\;\mathrm{s}$ ($\dot{M} \approx 6.3009 \times 10^{21}\;\mathrm{kg\,s^{-1}}$). With radiative efficiency $\eta = 1 - \tilde{E}_{\mathrm{ISCO}} \approx 0.15575$, the infinite-disk luminosity $L_{\mathrm{disk}} = \eta \dot{M} c^2 \approx 8.82 \times 10^{37}\;\mathrm{W}$ corresponds to an Eddington ratio $L_{\mathrm{disk}} / L_{\mathrm{Edd}} \approx 0.070$ (within the nominal $0.01 \lesssim L / L_{\mathrm{Edd}} \lesssim 0.30$ radiatively efficient thin-disk window; this checks scale consistency only and does **not** prove the idealized zero-torque razor-thin approximation exact).
+  - **Outer-radius truncation (`30 r_g`):** Truncating the diagnostic disk at $r_{\mathrm{out}} = 30\,r_g$ captures $\approx 77.2\%$ of the infinite-disk bolometric power ($T_{\mathrm{eff}}(30\,r_g) \approx 3.32 \times 10^4\;\mathrm{K}$ vs. peak $1.12 \times 10^5\;\mathrm{K}$ at $r \approx 3.44\,r_g$). It is a bounded ray-tracing truncation choice, **not** a physical outer AGN disk edge and **not** a converged full optical/IR spectrum.
+- **Explicitly omitted astrophysical processes:**
+  - Finite vertical disk thickness ($H/r > 0$) and vertical pressure structure.
+  - Magnetorotational turbulence, time-dependent GRMHD variability, and spiral shocks (no animated procedural noise is added to fake plasma).
+  - Hot X-ray corona, Compton scattering, and non-isotropic limb darkening ($\Upsilon \ne 1$).
+  - Returning radiation / disk self-irradiation (photons emitted by the disk, bent back onto the disk, and reprocessed).
+  - Emission inside the plunging region ($r_+ < r < r_{\mathrm{ISCO}}$) and nonzero inner-edge magnetic torque.
 
 ---
 
-## 4. Camera Trajectory, Ray Bundles, and Shadow-Diagnostic Scope
+## 4. Camera Trajectory, Transfer-Map Reuse Limits, and Diagnostic Scope
 
-- **Diagnostic ZAMO camera only:** Only an instantaneous ZAMO/FIDO orthonormal frame and pinhole diagnostic camera (proposed diagnostic view at $r_{\mathrm{O}} = 100\,r_g$, $\theta_{\mathrm{O}} = 60^\circ$, $\phi_{\mathrm{O}} = 0$, $\mathrm{VFOV} = 10^\circ$) are implemented. Moving-camera Lorentz boosts (relativistic aberration relative to ZAMO), geodesic camera orbits, and ray-bundle (geodesic-deviation) anti-aliasing are not implemented yet.
-- **Scope of current tests & diagnostic shadow image:** Passing the metric, observer, and geodesic tests—and generating a low-resolution diagnostic shadow classification map—validates exterior Kerr geometry, local ZAMO photon initialization, conservation of $H$ and $Q$, Schwarzschild shadow angular size, and Kerr radial turning-point classifications. **A binary/categorical shadow-classification diagnostic does NOT validate accretion-disk emission, relativistic color/brightness shifts, radiative transfer, or photorealistic rendering.**
+- **Diagnostic ZAMO cameras only:** Only instantaneous ZAMO/FIDO pinhole cameras are implemented: the preserved `10°` VFOV shadow camera and a separate `24°` VFOV first-light camera at $r_{\mathrm{O}} = 100\,r_g, \theta_{\mathrm{O}} = 60^\circ$ (which frames the full $r_{\mathrm{out}} = 30\,r_g$ disk and its lensed arches without cropping). Moving-camera Lorentz boosts, geodesic camera orbits, and ray-bundle anti-aliasing are not implemented yet.
+- **Geometry transfer-map cache boundaries:** Saved `DiskTransferMap` caches decouple ray-tracing geometry from disk emission ($M$, $\dot{M}$, $f_{\mathrm{col}}$) and display exposure/gamma. Cache reuse is valid **only** when $\chi$, observer position/velocity, camera orientation/FOV/resolution, solver tolerances, and geometric disk bounds $(r_{\mathrm{in}}, r_{\mathrm{out}})$ are unchanged. Reusing a fixed-view transfer map for a steady axisymmetric disk cannot produce camera motion or physical time evolution (writing repeated frames from one static map would not represent a dynamic simulation).
+- **Low-resolution diagnostic imagery:** At `32 × 18` or `64 × 36`, pixel-center pinhole sampling resolves the primary direct disk crescent, Doppler beaming asymmetry, central inner-ISCO dark depression, and primary lensed underside/top arch, while exponentially narrow higher-order photon rings remain sub-pixel and unresolved. False-color $g$-maps represent diagnostic frequency-shift ratios, **not** visible-light color photographs.
 
 ---
 

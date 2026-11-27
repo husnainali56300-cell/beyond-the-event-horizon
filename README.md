@@ -1,9 +1,9 @@
 # beyond-the-event-horizon
 A scientifically grounded, cinematic black-hole simulation using general relativity, Kerr spacetime, gravitational ray tracing and astrophysical rendering.
 
-## Current Stage: Validated Light-Ray Tracing & Diagnostic Shadow
+## Current Stage: Physical Thin-Disk First Light
 
-This repository contains the project setup, strict configuration validation, exterior non-extremal Kerr metric ($|\chi| < 1$) in Boyer–Lindquist coordinates, local ZAMO/FIDO observer frame, pinhole diagnostic camera, double-precision `DOP853` Hamiltonian null-geodesic solver, analytical Schwarzschild/Kerr shadow verification tests, and a low-resolution CPU diagnostic shadow generator. **No accretion-disk model, GPU backend, camera animation, or video renderer has been implemented yet.**
+This repository contains the project setup, strict configuration validation, exterior non-extremal Kerr metric ($|\chi| < 1$) in Boyer–Lindquist coordinates, local ZAMO/FIDO observer frame, pinhole diagnostic cameras, double-precision `DOP853` Hamiltonian null-geodesic solver, diagnostic shadow renderer, idealized Novikov–Thorne / Page–Thorne thin-disk orbital and thermal emission model, equatorial ray–disk intersections with reusable geometry transfer maps, relativistic Doppler/gravitational frequency shifts, and a low-resolution first-light diagnostic renderer. **No GPU backend, turbulent GRMHD evolution, camera flight animation, or full-resolution video renderer has been implemented yet.**
 
 ### Proposed Simulation Parameters (Not Observational Measurements)
 
@@ -19,10 +19,10 @@ Stored in `config/simulation_proposed.json` as proposed modeling values for upco
 
 ## Directory Layout
 
-- `src/beyond_the_event_horizon/` — Installable Python package (`config.py`, `kerr.py`, `observer.py`, and `geodesics.py`)
+- `src/beyond_the_event_horizon/` — Installable Python package (`config.py`, `kerr.py`, `observer.py`, `geodesics.py`, `disk.py`, and `transfer.py`)
 - `config/` — Proposed simulation and output target configuration (UTF-8 JSON)
-- `scripts/` — Environment check, Kerr metric diagnostic, and pilot benchmark / diagnostic shadow generator (`render_diagnostic_shadow.py`)
-- `tests/` — Setup, configuration, Kerr geometry, ZAMO/camera, and geodesic/shadow verification suites
+- `scripts/` — Environment check, Kerr metric diagnostic, diagnostic shadow generator (`render_diagnostic_shadow.py`), and thin-disk first-light generator (`render_thin_disk_first_light.py`)
+- `tests/` — Setup, configuration, Kerr geometry, ZAMO/camera, geodesic/shadow, thin-disk emission, and disk ray-tracing/cache verification suites
 - `docs/` — Scope, verified references (`references.md`), mathematical conventions (`mathematical_model.md`), and model limitations (`assumptions.md`)
 - `output/` — Local output folder (generated contents ignored by Git)
 - `AGENTS.md` — Project safety rules, zero-paid-service policy, and scientific verification standards
@@ -39,6 +39,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe scripts\kerr_diagnostic_report.py
 .\.venv\Scripts\python.exe scripts\render_diagnostic_shadow.py --pilot-only
 .\.venv\Scripts\python.exe scripts\render_diagnostic_shadow.py
+.\.venv\Scripts\python.exe scripts\render_thin_disk_first_light.py --pilot-only
+.\.venv\Scripts\python.exe scripts\render_thin_disk_first_light.py
 .\.venv\Scripts\python.exe scripts\check_environment.py
 ```
 

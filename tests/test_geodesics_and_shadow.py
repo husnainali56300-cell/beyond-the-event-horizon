@@ -14,6 +14,8 @@ from beyond_the_event_horizon.geodesics import (
     hamiltonian_rhs,
     kerr_inverse_metric_derivatives,
     kerr_radial_potential_predict,
+    normalized_hamiltonian_error,
+    scaled_carter_drift,
     schwarzschild_shadow_angular_radius,
     trace_null_geodesic,
 )
@@ -439,3 +441,71 @@ def test_polar_axis_boundary_and_budget_exhaustion_are_never_misclassified_as_ca
     )
     assert res_short_evals.outcome == RayOutcome.BUDGET_EXHAUSTED
     assert res_short_evals.outcome != RayOutcome.CAPTURED_NEAR_HORIZON
+
+
+def test_reconciled_invariant_denominators_and_localized_radial_turning_point() -> None:
+    """Verify exact invariant denominators and localized p_r=0 turning point vs sampled knot min."""
+    from scipy.integrate import solve_ivp
+    from scipy.optimize import brentq
+
+    frame = build_zamo_frame(100.0, math.radians(60.0), 0.9)
+    n_vec = PinholeCamera.direction_from_sky_angles(0.072, 0.25 * math.pi)
+    ph = initialize_camera_photon(frame, n_vec)
+    cfg = GeodesicSolverConfig(rtol=1e-11, background_radius=1000.0)
+
+    oracle = kerr_radial_potential_predict(ph, 0.9)
+    assert oracle.turning_point_radius is not None
+
+    res = trace_null_geodesic(ph, 0.9, cfg, save_history=True)
+    assert res.outcome == RayOutcome.ESCAPED_BACKGROUND
+    assert res.turning_point_radius is not None
+
+    # 1. Localized p_r = 0 turning point agrees with exact algebraic quartic root R(r)=0
+    #    to ~1e-10 r_g, whereas discrete sampled knot min_radius is coarser (>= turning_point).
+    loc_err = abs(res.turning_point_radius - oracle.turning_point_radius)
+    sampled_err = abs(res.min_radius - oracle.turning_point_radius)
+    assert loc_err < 1e-9
+    assert res.min_radius >= res.turning_point_radius - 1e-12
+    assert loc_err < sampled_err
+
+    # 2. Cross-check event localization against independent dense-output brentq on p_r(lam) = 0
+    sol_dense = solve_ivp(
+        lambda _lam, y: hamiltonian_rhs(y, 0.9),
+        t_span=(0.0, res.final_affine_parameter),
+        y0=ph.state_vector,
+        method="DOP853",
+        rtol=cfg.rtol,
+        atol=cfg.resolved_atol(),
+        dense_output=True,
+    )
+    pr_vals = sol_dense.y[5, :]
+    sign_idx = int(np.where(pr_vals[:-1] * pr_vals[1:] <= 0.0)[0][0])
+    lam_turn = brentq(
+        lambda l_val: float(sol_dense.sol(l_val)[5]),
+        float(sol_dense.t[sign_idx]),
+        float(sol_dense.t[sign_idx + 1]),
+        xtol=1e-13,
+    )
+    r_dense_turn = float(sol_dense.sol(lam_turn)[1])
+    assert res.turning_point_radius == pytest.approx(r_dense_turn, rel=1e-12, abs=1e-12)
+
+    # 3. Verify exact normalized Hamiltonian 1-norm denominator and scaled Carter denominator
+    r_test, th_test, chi_test = 2.1, 1.1, 0.9
+    p_test = np.array([-0.96, 3.5, -0.8, 1.7], dtype=np.float64)
+    g_inv = kerr_metric_inverse(r_test, th_test, chi_test)
+    terms = [
+        0.5 * abs(g_inv[0, 0] * p_test[0] ** 2),
+        abs(g_inv[0, 3] * p_test[0] * p_test[3]),
+        0.5 * abs(g_inv[1, 1] * p_test[1] ** 2),
+        0.5 * abs(g_inv[2, 2] * p_test[2] ** 2),
+        0.5 * abs(g_inv[3, 3] * p_test[3] ** 2),
+    ]
+    h_exact = float(0.5 * (p_test @ g_inv @ p_test))
+    expected_norm_h = abs(h_exact) / max(1.0, sum(terms))
+    assert normalized_hamiltonian_error(r_test, th_test, p_test, chi_test) == pytest.approx(
+        expected_norm_h, rel=1e-14, abs=1e-15
+    )
+    assert scaled_carter_drift(2.5, 2.0, 0.96) == pytest.approx(
+        0.5 / max(1.0, 2.0, 0.96**2), rel=1e-15
+    )
+

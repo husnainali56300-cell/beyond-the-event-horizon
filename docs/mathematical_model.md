@@ -178,10 +178,57 @@ $$H(x, p) = \frac{1}{2} g^{\mu\nu}(r, \theta)\, p_\mu p_\nu = 0,$$
 
 $$\frac{dx^\mu}{d\lambda} = g^{\mu\nu} p_\nu, \qquad \frac{dp_\mu}{d\lambda} = -\frac{1}{2}\left(\frac{\partial g^{\alpha\beta}}{\partial x^\mu}\right) p_\alpha p_\beta.$$
 
-Because $g^{\alpha\beta}$ is independent of $t$ and $\phi$, $dp_t/d\lambda = 0$ and $dp_\phi/d\lambda = 0$ hold identically by construction, so constancy of $E = -p_t$ and $L_z = p_\phi$ does not by itself validate numerical integration of $(r, \theta, p_r, p_\theta)$. Independent invariant checks along trajectories therefore monitor:
+Because $g^{\alpha\beta}$ is independent of $t$ and $\phi$, $dp_t/d\lambda = 0$ and $dp_\phi/d\lambda = 0$ hold identically by construction, so constancy of $E_{\mathrm{ph}} = -p_t$ and $L_z = p_\phi$ does not by itself validate numerical integration of $(r, \theta, p_r, p_\theta)$. Independent invariant checks along trajectories therefore monitor **sampled maxima across accepted solver knots** (plus any interpolated disk-hit event):
 
-1. **Null Hamiltonian residual:** $|H(x(\lambda), p(\lambda))|$ (absolute, since exact $H = 0$).
-2. **Unnormalized Carter constant:**
-   $$Q = p_\theta^2 + \cos^2\theta \left(\frac{L_z^2}{\sin^2\theta} - \chi^2 E^2\right),$$
-   with scaled drift $\frac{|Q(\lambda) - Q(0)|}{\max(1,\, |Q(0)|,\, E^2)}$ to avoid division by zero when $Q(0) = 0$ (e.g., equatorial rays with $p_\theta = 0$). Energy-normalized impact parameters used in separated radial-potential checks ($R(r) = r^4 + (\chi^2 - b^2 - q)r^2 + 2[(b - \chi)^2 + q]r - \chi^2 q$) are $b = L_z / E$ and $q = Q / E^2$.
+1. **Null Hamiltonian residual (absolute and term-sum normalized):**
+   - Absolute residual: $|H(x(\lambda_k), p(\lambda_k))|$ (since exact $H = 0$).
+   - Normalized residual (`normalized_hamiltonian_error`, `_hamiltonian_and_scale`):
+     $$\epsilon_{H,\mathrm{norm}} = \frac{|H|}{\max\!\bigl(1,\; \tfrac{1}{2}|g^{tt} p_t^2| + |g^{t\phi} p_t p_\phi| + \tfrac{1}{2}|g^{rr} p_r^2| + \tfrac{1}{2}|g^{\theta\theta} p_\theta^2| + \tfrac{1}{2}|g^{\phi\phi} p_\phi^2|\bigr)},$$
+     which accounts for $O(\Delta^{-1})$ growth of individual cancelling terms near the horizon buffer.
+2. **Unnormalized Carter constant (`scaled_carter_drift`):**
+   $$Q = p_\theta^2 + \cos^2\theta \left(\frac{L_z^2}{\sin^2\theta} - \chi^2 E_{\mathrm{ph}}^2\right), \qquad \epsilon_Q = \frac{|Q(\lambda_k) - Q(0)|}{\max\!\bigl(1,\; |Q(0)|,\; E_{\mathrm{ph}}^2\bigr)},$$
+   avoiding division by zero when $Q(0) = 0$ (e.g., equatorial rays with $p_\theta = 0$). Energy-normalized impact parameters used in separated radial-potential checks ($R(r) = r^4 + (\chi^2 - b^2 - q)r^2 + 2[(b - \chi)^2 + q]r - \chi^2 q$) are $b = L_z / E_{\mathrm{ph}}$ and $q = Q / E_{\mathrm{ph}}^2$.
+3. **Sampled knot minimum radius vs. root-localized radial turning point:**
+   - `min_radius` records $\min_k r(\lambda_k)$ over discrete accepted `DOP853` step knots and therefore differs from a continuous periapsis by $O(\Delta\lambda^2)$.
+   - `turning_point_radius` localizes $p_r(\lambda_*) = 0$ ($dr/d\lambda = g^{rr} p_r = 0$, inward-to-outward bounce during backward tracing) via continuous event root-finding on the 7th-order `DOP853` interpolant.
+
+---
+
+## 9. Equatorial Circular Geodesic Orbits & ISCO
+
+For massive gas elements in circular equatorial geodesic motion ($\theta = \pi/2$, $dr = d\theta = 0$), black-hole spin $\chi \in (-1, 1)$ is kept separate from the disk's azimuthal orbital direction $s \in \{+1, -1\}$ ($s = +1$ for $d\phi/dt > 0$, $s = -1$ for $d\phi/dt < 0$). Defining the signed spin-orbit alignment $\chi_{\mathrm{eff}} \equiv s \chi$ ($\chi_{\mathrm{eff}} > 0$ prograde/co-rotating, $\chi_{\mathrm{eff}} < 0$ retrograde/counter-rotating):
+
+- **Innermost stable circular orbit (`kerr_isco_radius`):**
+  $$Z_1 = 1 + (1 - \chi^2)^{1/3}\Bigl[(1 + \chi_{\mathrm{eff}})^{1/3} + (1 - \chi_{\mathrm{eff}})^{1/3}\Bigr], \qquad Z_2 = \sqrt{3\chi^2 + Z_1^2},$$
+  $$r_{\mathrm{ISCO}}(\chi, s) = 3 + Z_2 - \mathrm{sign}(\chi_{\mathrm{eff}})\sqrt{(3 - Z_1)(3 + Z_1 + 2 Z_2)} \quad (= 6 \text{ for } \chi = 0).$$
+- **Coordinate angular velocity & future-directed emitter 4-velocity ($r \ge r_{\mathrm{ISCO}}$):**
+  $$\Omega_s(r; \chi) = \frac{d\phi}{dt} = \frac{s}{r^{3/2} + \chi_{\mathrm{eff}}}, \qquad u_{\mathrm{emit}}^\mu = u_{\mathrm{emit}}^t (1, 0, 0, \Omega_s),$$
+  $$u_{\mathrm{emit}}^t = \frac{1}{\sqrt{-g_{tt} - 2 g_{t\phi}\Omega_s - g_{\phi\phi}\Omega_s^2}} = \frac{1 + \chi_{\mathrm{eff}} r^{-3/2}}{\sqrt{1 - 3/r + 2\chi_{\mathrm{eff}} r^{-3/2}}} > 0.$$
+- **Disk-particle specific energy & specific angular momentum (distinct from photon $E_{\mathrm{ph}}, L_z$):**
+  $$\tilde{E}_{\mathrm{disk}} = -u_{\mathrm{emit},t} = \frac{1 - 2/r + \chi_{\mathrm{eff}} r^{-3/2}}{\sqrt{1 - 3/r + 2\chi_{\mathrm{eff}} r^{-3/2}}}, \qquad \tilde{L}_{\mathrm{disk}} = u_{\mathrm{emit},\phi} = s\,\frac{r^{1/2}(1 - 2\chi_{\mathrm{eff}} r^{-3/2} + \chi^2 r^{-2})}{\sqrt{1 - 3/r + 2\chi_{\mathrm{eff}} r^{-3/2}}},$$
+  satisfying $g_{\mu\nu} u_{\mathrm{emit}}^\mu u_{\mathrm{emit}}^\nu = -1$ and $\tilde{E}_{\mathrm{disk}} - \Omega_s \tilde{L}_{\mathrm{disk}} = 1 / u_{\mathrm{emit}}^t$.
+
+---
+
+## 10. Novikov–Thorne / Page–Thorne Relativistic Thin-Disk Flux & Thermal Emission
+
+For a steady, axisymmetric, optically thick, geometrically thin equatorial disk on $[r_{\mathrm{in}}, r_{\mathrm{out}}]$ with $r_{\mathrm{in}} \ge r_{\mathrm{ISCO}}(\chi, s)$ and zero inner-boundary torque:
+
+- **Near-equatorial cylindrical determinant:** In cylindrical coordinates $(t, r, z = r\cos\theta, \phi)$ at $\theta = \pi/2$, $g_{zz} = 1$ and the 3-metric $(t, r, \phi)$ determinant satisfies $-G = \alpha^2 g_{rr} g_{\phi\phi} = r^2 \implies \sqrt{-G} = r$ in normalized $r_g$ units (distinct from the full 4D Boyer–Lindquist $\sqrt{-\det g_{\mu\nu}} = \Sigma\sin\theta = r^2$).
+- **Emitted radiative energy flux per disk face (`W m^-2`):**
+  $$F(r) = \frac{\dot{M} c^2}{4\pi r_g^2}\, F_{\mathrm{dimless}}(r), \qquad F_{\mathrm{dimless}}(r) = \frac{-d\Omega_s / dr}{(\tilde{E}_{\mathrm{disk}} - \Omega_s \tilde{L}_{\mathrm{disk}})^2\, r} \int_{r_{\mathrm{in}}}^{r} \bigl(\tilde{E}_{\mathrm{disk}}(\rho) - \Omega_s(\rho)\tilde{L}_{\mathrm{disk}}(\rho)\bigr)\frac{d\tilde{L}_{\mathrm{disk}}}{d\rho}\, d\rho.$$
+  At $r = r_{\mathrm{in}}$, $F(r_{\mathrm{in}}) = 0$; for $r \gg r_{\mathrm{in}}$, $F(r) \to \frac{3 G M \dot{M}}{8\pi r_{\mathrm{phys}}^3}\bigl(1 - \sqrt{r_{\mathrm{in}} / r}\bigr)$.
+- **Effective temperature, Planck intensity, & bolometric intensity:**
+  $$T_{\mathrm{eff}}(r) = \left(\frac{F(r)}{\sigma_{\mathrm{SB}}}\right)^{1/4}, \qquad T_{\mathrm{col}}(r) = f_{\mathrm{col}} T_{\mathrm{eff}}(r),$$
+  $$I_{\nu,\mathrm{emit}}(\nu_{\mathrm{emit}}) = \frac{1}{f_{\mathrm{col}}^4}\,\frac{2 h \nu_{\mathrm{emit}}^3 / c^2}{\exp\!\bigl(h \nu_{\mathrm{emit}} / (k_{\mathrm{B}} T_{\mathrm{col}})\bigr) - 1}, \qquad I_{\mathrm{bol,emit}}(r) = \int_0^\infty I_{\nu,\mathrm{emit}}(\nu)\,d\nu = \frac{F(r)}{\pi}.$$
+
+---
+
+## 11. Equatorial Ray Intersections, Frequency Shifts, and Observed Specific Intensity
+
+- **Opaque equatorial intersection rule:** Along each backward-traced ray ($\lambda: 0 \to -\lambda_{\max}$), roots of $\theta(\lambda) - \pi/2 = 0$ are bracketed on sub-intervals of `DOP853`'s 7th-order dense output and refined via `brentq`. Crossings with $r < r_{\mathrm{in}}$ (inner hole) or $r > r_{\mathrm{out}}$ increment `prior_equatorial_crossings` and continue tracing (preserving indirect lensed images). Tracing stops at the **first** material hit $r_{\mathrm{in}} \le r \le r_{\mathrm{out}}$; foreground disk hits are never masked by the vacuum horizon shadow.
+- **Relativistic frequency shift $g$:** Evaluated from actual 4-velocities at the finite-distance ZAMO camera and the equatorial emitter:
+  $$g = \frac{\nu_{\mathrm{obs}}}{\nu_{\mathrm{emit}}} = \frac{-(p_\mu u_{\mathrm{obs}}^\mu)\big|_{\mathrm{obs}}}{-(p_\mu u_{\mathrm{emit}}^\mu)\big|_{\mathrm{emit}}} > 0.$$
+- **Liouville transformations ($I_\nu / \nu^3 = \mathrm{const.}$ in vacuum):**
+  $$I_{\nu,\mathrm{obs}}(\nu_{\mathrm{obs}}) = g^3\, I_{\nu,\mathrm{emit}}(\nu_{\mathrm{obs}} / g), \qquad I_{\mathrm{bol,obs}} = g^4\, I_{\mathrm{bol,emit}} = g^4\,\frac{F(r_{\mathrm{hit}})}{\pi}.$$
 
