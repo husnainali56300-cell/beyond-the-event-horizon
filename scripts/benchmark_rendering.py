@@ -19,7 +19,6 @@ import math
 import os
 import platform
 import pstats
-import sys
 import time
 import tracemalloc
 from pathlib import Path
@@ -46,43 +45,9 @@ from beyond_the_event_horizon import (
     supersampled_camera,
     write_rgb_png,
 )
+from beyond_the_event_horizon.provenance import peak_process_memory_mb, provenance_record
 
 HIT = DISK_STATUS_TO_CODE[DiskRayStatus.DISK_HIT]
-
-
-def peak_process_memory_mb() -> float:
-    """Peak resident memory of this process so far (Windows peak working set / POSIX ru_maxrss)."""
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        class _Counters(ctypes.Structure):
-            _fields_ = [
-                ("cb", wintypes.DWORD),
-                ("PageFaultCount", wintypes.DWORD),
-                ("PeakWorkingSetSize", ctypes.c_size_t),
-                ("WorkingSetSize", ctypes.c_size_t),
-                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                ("PagefileUsage", ctypes.c_size_t),
-                ("PeakPagefileUsage", ctypes.c_size_t),
-            ]
-
-        get_process = ctypes.windll.kernel32.GetCurrentProcess
-        get_process.restype = wintypes.HANDLE  # pointer-sized; default int truncates on 64-bit
-        get_info = ctypes.windll.psapi.GetProcessMemoryInfo
-        get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
-        get_info.restype = wintypes.BOOL
-        counters = _Counters()
-        counters.cb = ctypes.sizeof(_Counters)
-        if not get_info(get_process(), ctypes.byref(counters), counters.cb):
-            raise OSError("GetProcessMemoryInfo failed")
-        return counters.PeakWorkingSetSize / 1e6
-    import resource
-
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e3
 
 
 def timed(fn: Any, *args: Any, **kwargs: Any) -> tuple[Any, float]:
@@ -168,6 +133,7 @@ def main() -> int:
 
     report: dict[str, Any] = {
         "report_type": "rendering_engineering_benchmark",
+        "provenance_at_start": provenance_record(Path(__file__).resolve().parents[1], [Path(__file__).resolve()]),
         "code_fingerprint_sha256": geometry_code_fingerprint(),
         "environment": {
             "python": platform.python_version(),
@@ -297,10 +263,11 @@ def main() -> int:
                 "rays": int(576 + mask.sum() * k * k),
                 **image_errors(img, ss[8]),
             }
-    sampling["adaptive"] = adaptive
-    sampling["adaptive_note"] = (
-        "Refined pixels use the k x k sub-rays from the k-times map; these are exactly the rays an "
-        "adaptive tracer would trace. Ray counts include the base ray per pixel."
+    sampling["adaptive_reconstructed_hypothetical"] = adaptive
+    sampling["adaptive_reconstructed_note"] = (
+        "RECONSTRUCTED, NOT EXECUTED: refined pixels reuse sub-rays from already-traced uniform k-times "
+        "maps and 'rays' is the count an adaptive tracer WOULD need. Actual selective rendering with "
+        "executed ray counts and timings is measured by scripts/render_adaptive_preview.py."
     )
     lensed = {}
     for k, res in levels.items():
@@ -334,6 +301,12 @@ def main() -> int:
     report["tolerance_convergence_64x36"] = tol
     report["process_peak_resident_mb_end"] = peak_process_memory_mb()
 
+    prov_end = provenance_record(Path(__file__).resolve().parents[1], [Path(__file__).resolve()])
+    report["provenance_at_end"] = prov_end
+    report["working_tree_changed_during_run"] = (
+        report["provenance_at_start"]["git"] != prov_end["git"]
+        or report["provenance_at_start"]["source_fingerprints"] != prov_end["source_fingerprints"]
+    )
     out_path = out_dir / "rendering_benchmark.json"
     out_path.write_text(json.dumps(report, indent=2, default=float) + "\n", encoding="utf-8")
     print(f"Wrote {out_path.name}")

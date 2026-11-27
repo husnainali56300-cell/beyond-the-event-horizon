@@ -56,7 +56,7 @@ from beyond_the_event_horizon.observer import (
     initialize_camera_photon,
 )
 
-TRANSFER_MAP_SCHEMA_VERSION: str = "beyond_the_event_horizon.disk_transfer_map.v2"
+TRANSFER_MAP_SCHEMA_VERSION: str = "beyond_the_event_horizon.disk_transfer_map.v3"
 FIRST_LIGHT_DEFAULT_VFOV_DEG: float = 24.0
 
 # Modules whose source determines traced geometry. Any edit to them changes the fingerprint
@@ -74,6 +74,15 @@ TRANSFER_MAP_CONVENTIONS: dict[str, Any] = {
         "screen_right": "+e_(phi_hat)",
     },
     "sampling_pattern": "pinhole_pixel_centers_top_left_origin",
+}
+
+
+REFERENCE_INTERSECTION_SETTINGS: dict[str, Any] = {
+    "crossing_detection": "dense_output_sign_scan",
+    "substep_samples": 8,
+    "coplanar_buffer_rad": 1e-8,
+    "grazing_ptheta_tol": 1e-12,
+    "fallback": None,
 }
 
 
@@ -96,6 +105,7 @@ class DiskRayStatus(str, Enum):
     UNSUPPORTED_COORDINATE_BOUNDARY = "unsupported_coordinate_boundary"
     BUDGET_EXHAUSTED = "budget_exhausted"
     INTEGRATION_FAILURE = "integration_failure"
+    UNRESOLVED_CROSSING = "unresolved_crossing"
     UNCOMPUTED = "uncomputed"
 
 
@@ -107,6 +117,7 @@ DISK_STATUS_TO_CODE: dict[DiskRayStatus, int] = {
     DiskRayStatus.UNSUPPORTED_COORDINATE_BOUNDARY: 4,
     DiskRayStatus.BUDGET_EXHAUSTED: 5,
     DiskRayStatus.INTEGRATION_FAILURE: 6,
+    DiskRayStatus.UNRESOLVED_CROSSING: 7,
 }
 CODE_TO_DISK_STATUS: dict[int, DiskRayStatus] = {v: k for k, v in DISK_STATUS_TO_CODE.items()}
 
@@ -115,6 +126,7 @@ NON_VALID_DIAGNOSTIC_RGB: dict[DiskRayStatus, tuple[int, int, int]] = {
     DiskRayStatus.UNSUPPORTED_COORDINATE_BOUNDARY: (0, 200, 220),  # Cyan
     DiskRayStatus.BUDGET_EXHAUSTED: (255, 190, 0),  # Amber
     DiskRayStatus.INTEGRATION_FAILURE: (230, 30, 50),  # Red
+    DiskRayStatus.UNRESOLVED_CROSSING: (255, 255, 0),  # Yellow
     DiskRayStatus.UNCOMPUTED: (180, 0, 200),  # Magenta
 }
 
@@ -657,11 +669,13 @@ def _build_transfer_metadata(
     total_rhs_evaluations: int,
     engine: str = "reference_scalar_scipy_dop853",
     workers: int = 1,
+    intersection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": TRANSFER_MAP_SCHEMA_VERSION,
         "code_fingerprint_sha256": geometry_code_fingerprint(),
         "engine": engine,
+        "intersection": json.loads(json.dumps(REFERENCE_INTERSECTION_SETTINGS if intersection is None else intersection)),
         "completed": bool(completed),
         "conventions": json.loads(json.dumps(TRANSFER_MAP_CONVENTIONS)),
         "spacetime": {
@@ -731,6 +745,7 @@ class DiskTransferMap:
     sampled_max_abs_h_error: np.ndarray
     sampled_max_norm_h_error: np.ndarray
     sampled_max_scaled_q_error: np.ndarray
+    fallback_used: np.ndarray
 
     @property
     def completed(self) -> bool:
@@ -765,6 +780,7 @@ _TRANSFER_ARRAY_FIELDS: tuple[str, ...] = (
     "sampled_max_abs_h_error",
     "sampled_max_norm_h_error",
     "sampled_max_scaled_q_error",
+    "fallback_used",
 )
 
 
@@ -784,6 +800,7 @@ def _empty_transfer_arrays(h: int, w: int) -> dict[str, np.ndarray]:
         "sampled_max_abs_h_error": np.full((h, w), np.nan, dtype=np.float64),
         "sampled_max_norm_h_error": np.full((h, w), np.nan, dtype=np.float64),
         "sampled_max_scaled_q_error": np.full((h, w), np.nan, dtype=np.float64),
+        "fallback_used": np.zeros((h, w), dtype=np.uint8),
     }
 
 
@@ -888,19 +905,7 @@ def save_disk_transfer_map(transfer_map: DiskTransferMap, npz_path: Path | str) 
     np.savez_compressed(
         path,
         metadata_json=np.array(meta_json_str),
-        status_codes=transfer_map.status_codes,
-        hit_radius_rg=transfer_map.hit_radius_rg,
-        hit_phi_rad=transfer_map.hit_phi_rad,
-        emission_time_tg=transfer_map.emission_time_tg,
-        hit_affine_parameter=transfer_map.hit_affine_parameter,
-        observer_momentum_covariant=transfer_map.observer_momentum_covariant,
-        hit_momentum_covariant=transfer_map.hit_momentum_covariant,
-        surface_side_code=transfer_map.surface_side_code,
-        prior_equatorial_crossings=transfer_map.prior_equatorial_crossings,
-        rhs_evaluations=transfer_map.rhs_evaluations,
-        sampled_max_abs_h_error=transfer_map.sampled_max_abs_h_error,
-        sampled_max_norm_h_error=transfer_map.sampled_max_norm_h_error,
-        sampled_max_scaled_q_error=transfer_map.sampled_max_scaled_q_error,
+        **{name: getattr(transfer_map, name) for name in _TRANSFER_ARRAY_FIELDS},
     )
     json_path.write_text(meta_json_str + "\n", encoding="utf-8")
     return path, json_path
@@ -932,28 +937,11 @@ def _validate_loaded_transfer_structure(tmap: DiskTransferMap, *, allow_incomple
     if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
         raise ValueError("Transfer map camera dimensions must be positive integers.")
 
-    expected_2d = (h, w)
-    for arr, name in (
-        (tmap.status_codes, "status_codes"),
-        (tmap.hit_radius_rg, "hit_radius_rg"),
-        (tmap.hit_phi_rad, "hit_phi_rad"),
-        (tmap.emission_time_tg, "emission_time_tg"),
-        (tmap.hit_affine_parameter, "hit_affine_parameter"),
-        (tmap.surface_side_code, "surface_side_code"),
-        (tmap.prior_equatorial_crossings, "prior_equatorial_crossings"),
-        (tmap.rhs_evaluations, "rhs_evaluations"),
-        (tmap.sampled_max_abs_h_error, "sampled_max_abs_h_error"),
-        (tmap.sampled_max_norm_h_error, "sampled_max_norm_h_error"),
-        (tmap.sampled_max_scaled_q_error, "sampled_max_scaled_q_error"),
-    ):
-        if arr.shape != expected_2d:
-            raise ValueError(f"Array {name!r} has shape {arr.shape}, expected {expected_2d}.")
-    for arr4, name4 in (
-        (tmap.observer_momentum_covariant, "observer_momentum_covariant"),
-        (tmap.hit_momentum_covariant, "hit_momentum_covariant"),
-    ):
-        if arr4.shape != (h, w, 4):
-            raise ValueError(f"Array {name4!r} has shape {arr4.shape}, expected {(h, w, 4)}.")
+    templates = _empty_transfer_arrays(h, w)
+    for name in _TRANSFER_ARRAY_FIELDS:
+        shape = getattr(tmap, name).shape
+        if shape != templates[name].shape:
+            raise ValueError(f"Array {name!r} has shape {shape}, expected {templates[name].shape}.")
 
     if not allow_incomplete:
         if not tmap.completed:
@@ -972,42 +960,15 @@ def load_disk_transfer_map(
     if not path.is_file():
         raise FileNotFoundError(f"Transfer map file not found: {path}")
 
-    required_keys = {
-        "metadata_json",
-        "status_codes",
-        "hit_radius_rg",
-        "hit_phi_rad",
-        "emission_time_tg",
-        "hit_affine_parameter",
-        "observer_momentum_covariant",
-        "hit_momentum_covariant",
-        "surface_side_code",
-        "prior_equatorial_crossings",
-        "rhs_evaluations",
-        "sampled_max_abs_h_error",
-        "sampled_max_norm_h_error",
-        "sampled_max_scaled_q_error",
-    }
     with np.load(path, allow_pickle=False) as data:
-        missing = required_keys - set(data.files)
+        missing = ({"metadata_json"} | set(_TRANSFER_ARRAY_FIELDS)) - set(data.files)
         if missing:
             raise ValueError(f"Transfer map archive missing required arrays: {sorted(missing)}.")
         meta = json.loads(str(data["metadata_json"].item()))
+        dtypes = {name: arr.dtype for name, arr in _empty_transfer_arrays(1, 1).items()}
         tmap = DiskTransferMap(
             metadata=meta,
-            status_codes=np.array(data["status_codes"], dtype=np.uint8),
-            hit_radius_rg=np.array(data["hit_radius_rg"], dtype=np.float64),
-            hit_phi_rad=np.array(data["hit_phi_rad"], dtype=np.float64),
-            emission_time_tg=np.array(data["emission_time_tg"], dtype=np.float64),
-            hit_affine_parameter=np.array(data["hit_affine_parameter"], dtype=np.float64),
-            observer_momentum_covariant=np.array(data["observer_momentum_covariant"], dtype=np.float64),
-            hit_momentum_covariant=np.array(data["hit_momentum_covariant"], dtype=np.float64),
-            surface_side_code=np.array(data["surface_side_code"], dtype=np.int8),
-            prior_equatorial_crossings=np.array(data["prior_equatorial_crossings"], dtype=np.int32),
-            rhs_evaluations=np.array(data["rhs_evaluations"], dtype=np.int32),
-            sampled_max_abs_h_error=np.array(data["sampled_max_abs_h_error"], dtype=np.float64),
-            sampled_max_norm_h_error=np.array(data["sampled_max_norm_h_error"], dtype=np.float64),
-            sampled_max_scaled_q_error=np.array(data["sampled_max_scaled_q_error"], dtype=np.float64),
+            **{name: np.array(data[name], dtype=dtypes[name]) for name in _TRANSFER_ARRAY_FIELDS},
         )
     _validate_loaded_transfer_structure(tmap, allow_incomplete=allow_incomplete)
     return tmap
@@ -1020,9 +981,23 @@ def validate_transfer_map_compatibility(
     camera: PinholeCamera | None = None,
     solver_cfg: GeodesicSolverConfig | None = None,
     allow_incomplete: bool = False,
+    engine: str | None = None,
+    intersection_settings: dict[str, Any] | None = None,
 ) -> None:
-    """Verify that ``transfer_map`` can validly be reused for ``disk_model`` (and optional camera/solver)."""
+    """Verify that ``transfer_map`` can validly be reused for ``disk_model``.
+
+    Optional ``camera``, ``solver_cfg``, ``engine`` and ``intersection_settings`` (crossing
+    detection, localization, and fallback controls) are compared when given.
+    """
     _validate_loaded_transfer_structure(transfer_map, allow_incomplete=allow_incomplete)
+    if engine is not None and transfer_map.metadata.get("engine") != engine:
+        raise ValueError(
+            f"Transfer map engine {transfer_map.metadata.get('engine')!r} does not match requested {engine!r}."
+        )
+    if intersection_settings is not None and transfer_map.metadata.get("intersection") != json.loads(
+        json.dumps(intersection_settings)
+    ):
+        raise ValueError("Transfer map intersection settings do not match the requested crossing controls.")
     meta = transfer_map.metadata
 
     cached_chi = float(meta["spacetime"]["dimensionless_spin_chi"])
@@ -1118,11 +1093,14 @@ def evaluate_disk_emission_on_transfer_map(
     use_interpolation: bool = True,
     camera: PinholeCamera | None = None,
     solver_cfg: GeodesicSolverConfig | None = None,
+    engine: str | None = None,
+    intersection_settings: dict[str, Any] | None = None,
 ) -> DiskEmissionEvaluation:
     """Evaluate disk flux, ``T_eff``, ``g``, and ``I_bol,obs = g^4 I_bol,emit`` without retracing rays.
 
-    Pass the intended ``camera`` and ``solver_cfg`` when reusing a saved map so that a map
-    traced for a different view or solver configuration is rejected instead of rendered.
+    Pass the intended ``camera``, ``solver_cfg``, ``engine`` and ``intersection_settings`` when
+    reusing a saved map so that a map traced for a different view, solver, or crossing
+    configuration is rejected instead of rendered.
     """
     validate_transfer_map_compatibility(
         transfer_map,
@@ -1130,17 +1108,45 @@ def evaluate_disk_emission_on_transfer_map(
         camera=camera,
         solver_cfg=solver_cfg,
         allow_incomplete=allow_incomplete,
+        engine=engine,
+        intersection_settings=intersection_settings,
     )
-    h, w = transfer_map.height, transfer_map.width
     u_obs = np.asarray(
         transfer_map.metadata["observer"]["four_velocity_contravariant"], dtype=np.float64
     )
+    return evaluate_emission_for_rays(
+        transfer_map.status_codes,
+        transfer_map.hit_radius_rg,
+        transfer_map.observer_momentum_covariant,
+        transfer_map.hit_momentum_covariant,
+        u_obs,
+        disk_model,
+        use_interpolation=use_interpolation,
+    )
 
-    em_flux = np.full((h, w), np.nan, dtype=np.float64)
-    t_eff = np.full((h, w), np.nan, dtype=np.float64)
-    em_ibol = np.full((h, w), np.nan, dtype=np.float64)
-    g_map = np.full((h, w), np.nan, dtype=np.float64)
-    obs_ibol = np.full((h, w), np.nan, dtype=np.float64)
+
+def evaluate_emission_for_rays(
+    status_codes: np.ndarray,
+    hit_radius_rg: np.ndarray,
+    observer_momentum_covariant: np.ndarray,
+    hit_momentum_covariant: np.ndarray,
+    u_obs: np.ndarray,
+    disk_model: ThinDiskModel,
+    *,
+    use_interpolation: bool = True,
+) -> DiskEmissionEvaluation:
+    """Per-ray emission, ``g``, and ``I_bol,obs`` for arrays of any shape (no compatibility checks).
+
+    Callers that reuse cached geometry must validate it first (``evaluate_disk_emission_on_transfer_map``
+    does). Only ``DISK_HIT`` rays get radiance; captured/escaped rays get exact zero; every other
+    status keeps NaN so failures never look like dark sky.
+    """
+    shape = status_codes.shape
+    em_flux = np.full(shape, np.nan, dtype=np.float64)
+    t_eff = np.full(shape, np.nan, dtype=np.float64)
+    em_ibol = np.full(shape, np.nan, dtype=np.float64)
+    g_map = np.full(shape, np.nan, dtype=np.float64)
+    obs_ibol = np.full(shape, np.nan, dtype=np.float64)
 
     hit_code = DISK_STATUS_TO_CODE[DiskRayStatus.DISK_HIT]
     valid_dark_codes = (
@@ -1148,36 +1154,29 @@ def evaluate_disk_emission_on_transfer_map(
         DISK_STATUS_TO_CODE[DiskRayStatus.ESCAPED_BACKGROUND],
     )
 
-    for row in range(h):
-        for col in range(w):
-            code = int(transfer_map.status_codes[row, col])
-            if code in valid_dark_codes:
-                em_flux[row, col] = 0.0
-                t_eff[row, col] = 0.0
-                em_ibol[row, col] = 0.0
-                obs_ibol[row, col] = 0.0
-            elif code == hit_code:
-                r_hit = float(transfer_map.hit_radius_rg[row, col])
-                orb = disk_model.orbit_at(r_hit)
-                p_obs = transfer_map.observer_momentum_covariant[row, col]
-                p_hit = transfer_map.hit_momentum_covariant[row, col]
-                g_val, _, _ = photon_frequency_shift(
-                    p_obs, u_obs, p_hit, orb.four_velocity_contravariant
-                )
-
-                f_val = disk_model.emitted_flux_w_m2(r_hit, use_interpolation=use_interpolation)
-                t_val = (f_val / 5.6703744191844314e-08) ** 0.25 if f_val > 0.0 else 0.0
-                i_em = f_val / math.pi
-                i_obs = observed_bolometric_intensity(g_val, i_em)
-
-                em_flux[row, col] = f_val
-                t_eff[row, col] = t_val
-                em_ibol[row, col] = i_em
-                g_map[row, col] = g_val
-                obs_ibol[row, col] = i_obs
+    for idx in np.ndindex(*shape):
+        code = int(status_codes[idx])
+        if code in valid_dark_codes:
+            em_flux[idx] = 0.0
+            t_eff[idx] = 0.0
+            em_ibol[idx] = 0.0
+            obs_ibol[idx] = 0.0
+        elif code == hit_code:
+            r_hit = float(hit_radius_rg[idx])
+            orb = disk_model.orbit_at(r_hit)
+            g_val, _, _ = photon_frequency_shift(
+                observer_momentum_covariant[idx], u_obs, hit_momentum_covariant[idx], orb.four_velocity_contravariant
+            )
+            f_val = disk_model.emitted_flux_w_m2(r_hit, use_interpolation=use_interpolation)
+            i_em = f_val / math.pi
+            em_flux[idx] = f_val
+            t_eff[idx] = (f_val / 5.6703744191844314e-08) ** 0.25 if f_val > 0.0 else 0.0
+            em_ibol[idx] = i_em
+            g_map[idx] = g_val
+            obs_ibol[idx] = observed_bolometric_intensity(g_val, i_em)
 
     return DiskEmissionEvaluation(
-        status_codes=transfer_map.status_codes.copy(),
+        status_codes=status_codes.copy(),
         emitted_flux_w_m2=em_flux,
         effective_temperature_k=t_eff,
         emitted_bolometric_intensity_w_m2_sr=em_ibol,

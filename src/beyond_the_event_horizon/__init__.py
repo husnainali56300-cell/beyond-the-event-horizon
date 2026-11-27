@@ -82,7 +82,9 @@ from beyond_the_event_horizon.transfer import (
     DiskTransferMap,
     EquatorialCrossing,
     compute_disk_transfer_map,
+    REFERENCE_INTERSECTION_SETTINGS,
     evaluate_disk_emission_on_transfer_map,
+    evaluate_emission_for_rays,
     geometry_code_fingerprint,
     load_disk_transfer_map,
     make_first_light_camera,
@@ -96,8 +98,17 @@ from beyond_the_event_horizon.transfer import (
 )
 from beyond_the_event_horizon.batch import (
     BATCHED_ENGINE_NAME,
+    batched_intersection_settings,
     compute_disk_transfer_map_batched,
+    polar_crossing_schedule,
+    scheduled_crossings_in_interval,
     trace_photons_batched,
+)
+from beyond_the_event_horizon.adaptive import (
+    AdaptiveRender,
+    AdaptiveSamplingSettings,
+    radiance_to_display_rgb,
+    render_adaptive,
 )
 from beyond_the_event_horizon.sampling import (
     VALID_STATUS_CODES,
@@ -110,6 +121,8 @@ __version__ = "0.1.0"
 
 __all__ = [
     "__version__",
+    "AdaptiveRender",
+    "AdaptiveSamplingSettings",
     "BATCHED_ENGINE_NAME",
     "BOLTZMANN_CONSTANT_J_K",
     "CODE_TO_DISK_STATUS",
@@ -132,6 +145,7 @@ __all__ = [
     "PLANCK_CONSTANT_J_S",
     "PROTON_MASS_KG",
     "PinholeCamera",
+    "REFERENCE_INTERSECTION_SETTINGS",
     "RadialPotentialPrediction",
     "RayOutcome",
     "RayResult",
@@ -148,11 +162,13 @@ __all__ = [
     "build_zamo_frame",
     "calculate_total_frames",
     "adaptive_refinement_mask",
+    "batched_intersection_settings",
     "box_downsample",
     "compute_disk_transfer_map",
     "compute_disk_transfer_map_batched",
     "default_config_path",
     "evaluate_disk_emission_on_transfer_map",
+    "evaluate_emission_for_rays",
     "geometry_code_fingerprint",
     "gravitational_radius_from_kg",
     "gravitational_radius_meters",
@@ -181,10 +197,14 @@ __all__ = [
     "page_thorne_analytic_dimensionless_flux",
     "photon_conserved_quantities",
     "photon_frequency_shift",
+    "polar_crossing_schedule",
     "planck_spectral_intensity",
+    "radiance_to_display_rgb",
     "render_frequency_shift_diagnostic_rgb",
+    "render_adaptive",
     "render_grayscale_brightness_rgb",
     "save_disk_transfer_map",
+    "scheduled_crossings_in_interval",
     "scaled_carter_drift",
     "schwarzschild_shadow_angular_radius",
     "spin_length_meters",
